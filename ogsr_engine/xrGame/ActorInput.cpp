@@ -453,7 +453,6 @@ void CActor::IR_OnKeyboardHold(int cmd)
     }
 }
 
-// Em ActorInput.cpp (linhas ~350-369):
 int g_freeaim_enabled = 1;
 int g_freeaim_ads_align_cam = 1;
 float g_freeaim_hip_yaw = 11.5f;
@@ -463,15 +462,15 @@ float g_freeaim_ads_pitch = 3.5f;
 float g_freeaim_hip_sens = 0.40f;
 float g_freeaim_ads_sens = 0.28f;
 float g_freeaim_roll = 0.22f;
-float g_freeaim_cam_roll = 0.07f; // Zerado para não inclinar o horizonte e causar vertigem
-float g_freeaim_cam_smooth = 14.0f; // Resposta rápida sem arrasto pós-movimento
+float g_freeaim_cam_roll = 0.07f;
+float g_freeaim_cam_smooth = 14.0f;
 float g_freeaim_z1_end = 0.00f;
-float g_freeaim_z2_follow = 0.18f; // Câmera acompanha imediatamente desde o centro
+float g_freeaim_z2_follow = 0.18f;
 float g_freeaim_z3_follow = 0.50f;
 float g_freeaim_z4_follow = 0.85f;
 float g_freeaim_edge_turn_speed = 0.0f;
 float g_freeaim_shot_kick = 0.35f;
-float g_freeaim_ads_center = 11.0f; // Alinhamento firme sem lentidão
+float g_freeaim_ads_center = 11.0f;
 float g_freeaim_inertia = 1.35f;
 float g_freeaim_ads_pivot_y = 0.00f;
 float g_freeaim_ads_pivot_z = 0.0f;
@@ -506,7 +505,7 @@ float ComputeFreeAimZoneFollow(float radialRatio, bool movingOutward)
 
     // Gentle camera assist when reversing direction from outer zones so snap-turns do not feel sluggish
     if (!movingOutward)
-        follow *= 0.25f;
+        follow *= 0.5f;
 
     return std::clamp(follow, 0.f, 0.95f);
 }
@@ -577,53 +576,47 @@ void CActor::IR_OnMouseMove(int dx, int dy)
         const float normPitch = m_fAimPitchOffset / maxPitch;
         const float radialRatio = std::clamp(_sqrt(normYaw * normYaw + normPitch * normPitch), 0.f, 1.f);
 
-        const bool outwardYaw = (dYaw * m_fAimYawOffset) >= 0.f;
-        const bool outwardPitch = (dPitch * m_fAimPitchOffset) >= 0.f;
+        const float normDeltaYaw = dYaw / maxYaw;
+        const float normDeltaPitch = dPitch / maxPitch;
+        const bool movingOutward = (normDeltaYaw * normYaw + normDeltaPitch * normPitch) >= 0.f;
 
-        const float followYaw = ComputeFreeAimZoneFollow(radialRatio, outwardYaw);
-        const float followPitch = ComputeFreeAimZoneFollow(radialRatio, outwardPitch);
+        const float follow = ComputeFreeAimZoneFollow(radialRatio, movingOutward);
 
-        float camYaw = dYaw * followYaw;
-        float wpnDeltaYaw = (dYaw - camYaw) * baseWeaponSens;
+        float camYaw = dYaw * follow;
+        float camPitch = dPitch * follow;
+
+        const float wpnDeltaYaw = (dYaw - camYaw) * baseWeaponSens;
+        const float wpnDeltaPitch = (dPitch - camPitch) * baseWeaponSens;
+
         float nextYaw = m_fAimYawOffset + wpnDeltaYaw;
-
-        if (nextYaw > maxYaw)
-        {
-            const float excessRatio = !fis_zero(wpnDeltaYaw) ? std::clamp((nextYaw - maxYaw) / wpnDeltaYaw, 0.f, 1.f) : 1.f;
-            camYaw += (dYaw - camYaw) * excessRatio;
-            m_fAimYawOffset = maxYaw;
-        }
-        else if (nextYaw < -maxYaw)
-        {
-            const float excessRatio = !fis_zero(wpnDeltaYaw) ? std::clamp((nextYaw + maxYaw) / wpnDeltaYaw, 0.f, 1.f) : 1.f;
-            camYaw += (dYaw - camYaw) * excessRatio;
-            m_fAimYawOffset = -maxYaw;
-        }
-        else
-        {
-            m_fAimYawOffset = nextYaw;
-        }
-
-        float camPitch = dPitch * followPitch;
-        float wpnDeltaPitch = (dPitch - camPitch) * baseWeaponSens;
         float nextPitch = m_fAimPitchOffset + wpnDeltaPitch;
 
-        if (nextPitch > maxPitch)
+        const float nextNormYaw = nextYaw / maxYaw;
+        const float nextNormPitch = nextPitch / maxPitch;
+        const float nextRadial = _sqrt(nextNormYaw * nextNormYaw + nextNormPitch * nextNormPitch);
+
+        if (nextRadial > 1.0f)
         {
-            const float excessRatio = !fis_zero(wpnDeltaPitch) ? std::clamp((nextPitch - maxPitch) / wpnDeltaPitch, 0.f, 1.f) : 1.f;
-            camPitch += (dPitch - camPitch) * excessRatio;
-            m_fAimPitchOffset = maxPitch;
+            const float clampedYaw = (nextNormYaw / nextRadial) * maxYaw;
+            const float clampedPitch = (nextNormPitch / nextRadial) * maxPitch;
+
+            if (!fis_zero(wpnDeltaYaw))
+            {
+                const float excessRatioY = std::clamp((nextYaw - clampedYaw) / wpnDeltaYaw, 0.f, 1.f);
+                camYaw += (dYaw - camYaw) * excessRatioY;
+            }
+            if (!fis_zero(wpnDeltaPitch))
+            {
+                const float excessRatioP = std::clamp((nextPitch - clampedPitch) / wpnDeltaPitch, 0.f, 1.f);
+                camPitch += (dPitch - camPitch) * excessRatioP;
+            }
+
+            nextYaw = clampedYaw;
+            nextPitch = clampedPitch;
         }
-        else if (nextPitch < -maxPitch)
-        {
-            const float excessRatio = !fis_zero(wpnDeltaPitch) ? std::clamp((nextPitch + maxPitch) / wpnDeltaPitch, 0.f, 1.f) : 1.f;
-            camPitch += (dPitch - camPitch) * excessRatio;
-            m_fAimPitchOffset = -maxPitch;
-        }
-        else
-        {
-            m_fAimPitchOffset = nextPitch;
-        }
+
+        m_fAimYawOffset = nextYaw;
+        m_fAimPitchOffset = nextPitch;
 
         const float adsScale = wpn->IsZoomed() ? 0.25f : 1.0f;
         if (!fis_zero(g_freeaim_roll))
@@ -631,8 +624,7 @@ void CActor::IR_OnMouseMove(int dx, int dy)
         else
             m_fAimRollVel = 0.f;
 
-        const float signedSwing = (dYaw >= 0.f ? 1.f : -1.f) * _sqrt(dYaw * dYaw + dPitch * dPitch);
-        m_fAimSwingActivity = std::clamp(m_fAimSwingActivity + signedSwing * 1.15f, -1.0f, 1.0f);
+        m_fAimSwingActivity = std::clamp(m_fAimSwingActivity + dYaw * 0.85f, -1.0f, 1.0f);
 
         if (g_freeaim_cam_smooth > 0.01f && !(wpn->IsZoomed() && is3dssOptic) && cam_active == eacFirstEye)
         {
@@ -770,10 +762,10 @@ void CActor::ActorUse()
                 TryToTalk();
                 return;
             }
-            //обыск трупа
+            // обыск трупа
             else if (!pInput->iGetAsyncKeyState(DIK_LSHIFT))
             {
-                //только если находимся в режиме single
+                // только если находимся в режиме single
                 CUIGameSP* pGameSP = smart_cast<CUIGameSP*>(HUD().GetUI()->UIGame());
                 if (pGameSP)
                     pGameSP->StartCarBody(this, m_pPersonWeLookingAt);
@@ -920,8 +912,7 @@ void CActor::TryPendingQuickUse()
     // Script-handled pickups can be delayed or vetoed. Do not retain a stale
     // use request indefinitely if the callback never transfers the item.
     CObject* object = Level().Objects.net_Find(m_pending_quick_use);
-    if (!g_Alive() || Device.dwTimeGlobal - m_pending_quick_use_started >= 5000 || !object || object->getDestroy() ||
-        (object->H_Parent() && object->H_Parent() != this))
+    if (!g_Alive() || Device.dwTimeGlobal - m_pending_quick_use_started >= 5000 || !object || object->getDestroy() || (object->H_Parent() && object->H_Parent() != this))
     {
         m_pending_quick_use = u16(-1);
         return;

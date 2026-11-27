@@ -62,66 +62,7 @@ bool CallPlayHUDMotionScript(shared_str& motion, bool& mix_in, u32& state, float
         speed = ::luabind::object_cast<float>(spd);
 
     return true;
-
-    struct AsymSpring3D
-    {
-        Fvector pos{0.f, 0.f, 0.f};
-        Fvector vel{0.f, 0.f, 0.f};
-
-        void Reset()
-        {
-            pos.set(0.f, 0.f, 0.f);
-            vel.set(0.f, 0.f, 0.f);
-        }
-
-        void Update(const Fvector& target, float dt, float omegaAccel, float zetaAccel, float omegaBrake, float zetaBrake)
-        {
-            Fvector err;
-            err.sub(target, pos);
-
-            const float dot = err.x * vel.x + err.y * vel.y + err.z * vel.z;
-            const bool isBraking = (dot < 0.f) || (target.magnitude() < 0.0005f && vel.magnitude() > 0.0005f);
-
-            const float omega = isBraking ? omegaBrake : omegaAccel;
-            const float zeta = isBraking ? zetaBrake : zetaAccel;
-
-            const float k = omega * omega;
-            const float c = 2.0f * zeta * omega;
-
-            Fvector accel;
-            accel.mul(err, k);
-            accel.mad(vel, -c);
-
-            vel.mad(accel, dt);
-            pos.mad(vel, dt);
-        }
-    };
-
-    struct MouseWeaponPhysics
-    {
-        bool initialized = false;
-        Fvector prevCamDir{0.f, 0.f, 1.f};
-        float prevYawVel = 0.f;
-        float prevPitchVel = 0.f;
-        Fvector prevArmVel{0.f, 0.f, 0.f};
-
-        AsymSpring3D armSpring; // Translação do braço/ombro em resposta ao mouse
-        AsymSpring3D wristSpring; // Curvatura do cano e compensação do pulso
-
-        void Reset(const Fvector& camDir)
-        {
-            initialized = true;
-            prevCamDir = camDir;
-            prevYawVel = 0.f;
-            prevPitchVel = 0.f;
-            prevArmVel.set(0.f, 0.f, 0.f);
-            armSpring.Reset();
-            wristSpring.Reset();
-        }
-    };
-
-    std::unordered_map<const CHudItem*, MouseWeaponPhysics> g_mouseWpnPhysics;
-} 
+}
 
 void CallOnAnimationEndScript(CGameObject& go, LPCSTR section, LPCSTR motion, u32 state, u32 slot)
 {
@@ -159,7 +100,7 @@ void CHudItem::Load(LPCSTR section)
 {
     world_sect = section;
 
-    //загрузить hud, если он нужен
+    // загрузить hud, если он нужен
     if (pSettings->line_exist(section, "hud"))
     {
         hud_sect = pSettings->r_string(section, "hud");
@@ -171,7 +112,7 @@ void CHudItem::Load(LPCSTR section)
             allow_bobbing = pSettings->r_bool(hud_sect, "allow_bobbing");
 
         hud_recalc_koef = READ_IF_EXISTS(pSettings, r_float, hud_sect, "hud_recalc_koef",
-                                         1.35f); //На калаше при 1.35 вроде норм смотрится, другим стволам возможно придется подбирать другие значения.
+                                         1.35f); // На калаше при 1.35 вроде норм смотрится, другим стволам возможно придется подбирать другие значения.
     }
 
     m_animation_slot = pSettings->r_u32(section, "animation_slot");
@@ -191,7 +132,7 @@ void CHudItem::Load(LPCSTR section)
         {0.25f, 0.80f, {-0.0335f, -0.4618f, 0.1098f}, {-0.9119f, -0.0973f, 0.4143f}, IS_OGSR_GA ? 0.5f : 0.25f, IS_OGSR_GA ? 0.25f : 0.15f}, // ФН2000
         {0.25f, 0.60f, {-0.0650f, -0.5170f, 0.0465f}, {-1.0405f, 0.1051f, -0.0350f}, IS_OGSR_GA ? 0.5f : 0.25f, IS_OGSR_GA ? 0.25f : 0.15f}, // БМ-16
         {0.30f, 0.50f, {-0.0025f, -0.4045f, -0.1415f}, {-0.7900f, 0.0100f, 0.f}, IS_OGSR_GA ? 0.5f : 0.25f, IS_OGSR_GA ? 0.25f : 0.15f}, // Болт
-        {0.25f, 0.65f, {0.0120f, -0.4780f, -0.1150f}, {-0.6250f, -0.0725f, -0.1950f}, 0.5f, 1.f}, //Детектор
+        {0.25f, 0.65f, {0.0120f, -0.4780f, -0.1150f}, {-0.6250f, -0.0725f, -0.1950f}, 0.5f, 1.f}, // Детектор
         {0.30f, 0.50f, {-0.0025f, -0.4045f, -0.1415f}, {-0.7900f, 0.0100f, 0.f}, IS_OGSR_GA ? 0.5f : 0.25f, IS_OGSR_GA ? 0.25f : 0.15f}, // Нож, гранаты и прочее
         {0.25f, 0.70f, {0.f, 0.f, 0.f}, {0.f, 0.f, 0.f}, IS_OGSR_GA ? 0.5f : 0.25f, IS_OGSR_GA ? 0.40f : 0.30f}, // Бинокль
     }};
@@ -204,19 +145,20 @@ void CHudItem::Load(LPCSTR section)
     {
         // Параметры изменения коллизии когда игрок стоит вплотную к стене
         m_nearwall_hud_offset_speed = READ_IF_EXISTS(pSettings, r_float, section, "nearwall_hud_offset_speed", 0.1f); // Скорость поднятия\опускания ствола
-        m_nearwall_dist_min = READ_IF_EXISTS(pSettings, r_float, section, "nearwall_dist_min", std::get<0>(CollisionParams)); //Максимальное расстояние, на которое камера ГГ может упереться к стене
-        m_nearwall_dist_max = READ_IF_EXISTS(pSettings, r_float, section, "nearwall_dist_max", std::get<1>(CollisionParams)); //Расстояние, ближе которого начинаем поднимать ствол
-        m_nearwall_target_hud_offset = READ_IF_EXISTS(pSettings, r_fvector3, section, "nearwall_target_hud_offset", std::get<2>(CollisionParams)); //Максимальный оффсет худа
-        m_nearwall_target_hud_rotate = READ_IF_EXISTS(pSettings, r_fvector3, section, "nearwall_target_hud_rotate", std::get<3>(CollisionParams)); //Максимальный поворот худа
+        m_nearwall_dist_min =
+            READ_IF_EXISTS(pSettings, r_float, section, "nearwall_dist_min", std::get<0>(CollisionParams)); // Максимальное расстояние, на которое камера ГГ может упереться к стене
+        m_nearwall_dist_max = READ_IF_EXISTS(pSettings, r_float, section, "nearwall_dist_max", std::get<1>(CollisionParams)); // Расстояние, ближе которого начинаем поднимать ствол
+        m_nearwall_target_hud_offset = READ_IF_EXISTS(pSettings, r_fvector3, section, "nearwall_target_hud_offset", std::get<2>(CollisionParams)); // Максимальный оффсет худа
+        m_nearwall_target_hud_rotate = READ_IF_EXISTS(pSettings, r_fvector3, section, "nearwall_target_hud_rotate", std::get<3>(CollisionParams)); // Максимальный поворот худа
         m_nearwall_target_hud_fov = READ_IF_EXISTS(pSettings, r_float, section, "nearwall_target_hud_fov", std::get<4>(CollisionParams));
         m_nearwall_target_aim_hud_fov = READ_IF_EXISTS(pSettings, r_float, section, "nearwall_target_aim_hud_fov", std::get<5>(CollisionParams));
         m_nearwall_speed_mod = READ_IF_EXISTS(pSettings, r_float, section, "nearwall_speed_mod", 10.f);
     }
 
-    //if (pSettings->line_exist(hud_sect, "hud_fov"))
-    //    m_base_fov = READ_IF_EXISTS(pSettings, r_float, hud_sect, "hud_fov", 0.0f);
-    //else
-        m_base_fov = READ_IF_EXISTS(pSettings, r_float, section, "hud_fov", 0.0f);
+    // if (pSettings->line_exist(hud_sect, "hud_fov"))
+    //     m_base_fov = READ_IF_EXISTS(pSettings, r_float, hud_sect, "hud_fov", 0.0f);
+    // else
+    m_base_fov = READ_IF_EXISTS(pSettings, r_float, section, "hud_fov", 0.0f);
 
     m_nearwall_last_hud_fov = m_base_fov > 0.0f ? m_base_fov : psHUD_FOV_def;
 
@@ -227,8 +169,10 @@ void CHudItem::Load(LPCSTR section)
     m_strafe_offset[0][1] = READ_IF_EXISTS(pSettings, r_fvector3, section, "strafe_aim_hud_offset_pos", (Fvector{0.f, 0.f, 0.f}));
     m_strafe_offset[1][1] = READ_IF_EXISTS(pSettings, r_fvector3, section, "strafe_aim_hud_offset_rot", (Fvector{0.f, 0.f, 3.5f}));
 
-    m_strafe_offset[2][0].set(READ_IF_EXISTS(pSettings, r_bool, section, "strafe_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "strafe_transition_time", 0.25f), 0.f);
-    m_strafe_offset[2][1].set(READ_IF_EXISTS(pSettings, r_bool, section, "strafe_aim_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "strafe_aim_transition_time", 0.15f), 0.f);
+    m_strafe_offset[2][0].set(READ_IF_EXISTS(pSettings, r_bool, section, "strafe_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "strafe_transition_time", 0.25f),
+                              0.f);
+    m_strafe_offset[2][1].set(READ_IF_EXISTS(pSettings, r_bool, section, "strafe_aim_enabled", true),
+                              READ_IF_EXISTS(pSettings, r_float, section, "strafe_aim_transition_time", 0.15f), 0.f);
 
     ////////////////////////////////////////////
     ////////////////////////////////////////////
@@ -238,8 +182,10 @@ void CHudItem::Load(LPCSTR section)
     m_lookout_offset[0][1] = READ_IF_EXISTS(pSettings, r_fvector3, section, "lookout_aim_hud_offset_pos", (Fvector{0.f, 0.f, 0.f}));
     m_lookout_offset[1][1] = READ_IF_EXISTS(pSettings, r_fvector3, section, "lookout_aim_hud_offset_rot", (Fvector{0.f, 0.f, 15.f}));
 
-    m_lookout_offset[2][0].set(READ_IF_EXISTS(pSettings, r_bool, section, "lookout_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "lookout_transition_time", 0.25f), 0.f);
-    m_lookout_offset[2][1].set(READ_IF_EXISTS(pSettings, r_bool, section, "lookout_aim_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "lookout_aim_transition_time", 0.15f), 0.f);
+    m_lookout_offset[2][0].set(READ_IF_EXISTS(pSettings, r_bool, section, "lookout_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "lookout_transition_time", 0.25f),
+                               0.f);
+    m_lookout_offset[2][1].set(READ_IF_EXISTS(pSettings, r_bool, section, "lookout_aim_enabled", true),
+                               READ_IF_EXISTS(pSettings, r_float, section, "lookout_aim_transition_time", 0.15f), 0.f);
     ////////////////////////////////////////////
     ////////////////////////////////////////////
     m_jump_offset[0][0] = READ_IF_EXISTS(pSettings, r_fvector3, section, "jump_hud_offset_pos", (Fvector{0.f, 0.05f, 0.03f}));
@@ -249,7 +195,8 @@ void CHudItem::Load(LPCSTR section)
     m_jump_offset[1][1] = READ_IF_EXISTS(pSettings, r_fvector3, section, "jump_aim_hud_offset_rot", (Fvector{0.f, 2.5f, -3.f}));
 
     m_jump_offset[2][0].set(READ_IF_EXISTS(pSettings, r_bool, section, "jump_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "jump_transition_time", 0.35f), 0.f);
-    m_jump_offset[2][1].set(READ_IF_EXISTS(pSettings, r_bool, section, "jump_aim_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "jump_aim_transition_time", 0.4f), 0.f);
+    m_jump_offset[2][1].set(READ_IF_EXISTS(pSettings, r_bool, section, "jump_aim_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "jump_aim_transition_time", 0.4f),
+                            0.f);
     ////////////////////////////////////////////
     ////////////////////////////////////////////
     m_fall_offset[0][0] = READ_IF_EXISTS(pSettings, r_fvector3, section, "fall_hud_offset_pos", (Fvector{0.f, -0.05f, 0.06f}));
@@ -275,7 +222,7 @@ void CHudItem::Load(LPCSTR section)
     m_walk_offset[1] = READ_IF_EXISTS(pSettings, r_fvector3, section, "walk_hud_offset_rot", (Fvector{0.f, 0.05f, -1.f}));
     m_walk_offset[2].set(READ_IF_EXISTS(pSettings, r_bool, section, "walk_enabled", true), READ_IF_EXISTS(pSettings, r_float, section, "walk_transition_time", 0.25f), 0.f);
 
-    //Загрузка параметров инерции --#SM+# Begin--
+    // Загрузка параметров инерции --#SM+# Begin--
     constexpr float PITCH_OFFSET_R = 0.0f; // Насколько сильно ствол смещается вбок (влево) при вертикальных поворотах камеры
     constexpr float PITCH_OFFSET_N = 0.0f; // Насколько сильно ствол поднимается\опускается при вертикальных поворотах камеры
     constexpr float PITCH_OFFSET_D = 0.02f; // Насколько сильно ствол приближается\отдаляется при вертикальных поворотах камеры
@@ -299,11 +246,7 @@ void CHudItem::Load(LPCSTR section)
 
 void CHudItem::PlaySound(HUD_SOUND& hud_snd, const Fvector& position, bool overlap) { HUD_SOUND::PlaySound(hud_snd, position, object().H_Root(), !!GetHUDmode(), false, overlap); }
 
-void CHudItem::net_Destroy()
-{
-    m_dwStateTime = 0;
-  
-}
+void CHudItem::net_Destroy() { m_dwStateTime = 0; }
 
 BOOL CHudItem::net_Spawn(CSE_Abstract* DC) { return TRUE; }
 
@@ -486,8 +429,6 @@ void CHudItem::OnH_B_Chield()
     StopCurrentAnimWithoutCallback();
 
     m_nearwall_last_hud_fov = m_base_fov > 0.0f ? m_base_fov : psHUD_FOV_def;
-
-    
 }
 
 void CHudItem::OnH_B_Independent(bool just_before_destroy)
@@ -533,8 +474,8 @@ u32 CHudItem::PlayHUDMotion(const char* M, const bool bMixIn, const u32 state, c
         Det->m_parent_hud_item->GetState() == eIdle)
     {
         if (strstr(M, "anm_") && !strstr(M, "idle"))
-        { 
-            //с айдловыми анимациями слишком много багов
+        {
+            // с айдловыми анимациями слишком много багов
             string128 det_anm_name;
             xr_strconcat(det_anm_name, "anm_lefthand_", Det->m_parent_hud_item->world_sect.c_str(), "_wpn_", M + 4);
             if (Det->m_parent_hud_item->AnimationExist(det_anm_name))
@@ -726,13 +667,13 @@ bool CHudItem::TryPlayAnimIdle()
             {
                 if (!(State & mcCrouch))
                 {
-                    if (State & mcAccel) //Ходьба медленная (SHIFT)
+                    if (State & mcAccel) // Ходьба медленная (SHIFT)
                         PlayAnimIdleMovingSlow();
                     else
                         PlayAnimIdleMoving();
                     return true;
                 }
-                else if (State & mcAccel) //Ходьба в присяде (CTRL+SHIFT)
+                else if (State & mcAccel) // Ходьба в присяде (CTRL+SHIFT)
                 {
                     PlayAnimIdleMovingCrouchSlow();
                     return true;
@@ -901,7 +842,7 @@ bool CHudItem::used_cop_fire_point() const
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 bool CHudItem::CollisionAllowed() const
 {
-    //Если выкл реалистичный прицел или у ствола ТЧ-стайл фейр поинт или ствол в режиме зума - коллизия работать не будет.
+    // Если выкл реалистичный прицел или у ствола ТЧ-стайл фейр поинт или ствол в режиме зума - коллизия работать не будет.
     return m_nearwall_on && psHUD_Flags.test(HUD_CROSSHAIR_HARD) && used_cop_fire_point();
 }
 
@@ -923,7 +864,7 @@ void CHudItem::UpdateCollision(Fmatrix& trans)
         Level().ObjectSpace.RayQuery(
             RQR, RD,
             [](collide::rq_result& result, LPVOID params) {
-                //Копипаст из  CHUDTarget
+                // Копипаст из  CHUDTarget
                 auto RQ = reinterpret_cast<collide::rq_result*>(params);
 
                 if (result.O)
@@ -1019,32 +960,56 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
                 vel.set(0.f, 0.f, 0.f);
             }
 
-            void Update(const Fvector& target, float dt, float omegaAccel, float zetaAccel, float omegaBrake, float zetaBrake)
+            void Update(const Fvector& target, float dt, float flickEnergy, float settleRadius, float omegaAccel, float zetaAccel, float omegaBrake, float zetaBrake,
+                        float omegaReverse, float zetaReverse)
             {
                 const int steps = std::max(1, iCeil(dt / 0.008f));
                 const float subDt = dt / static_cast<float>(steps);
+                const float energyRelease = std::clamp(flickEnergy, 0.f, 1.f);
 
-                for (int i = 0; i < steps; ++i)
-                {
-                    Fvector err;
-                    err.sub(target, pos);
+                auto SolveAxis = [&](float& p, float& v, float tgt) {
+                    const float err = tgt - p;
+                    const float absErr = _abs(err);
+                    const float absTgt = _abs(tgt);
+                    const float absPos = _abs(p);
 
-                    const float dot = err.x * vel.x + err.y * vel.y + err.z * vel.z;
-                    const bool isBraking = (dot < 0.f) || (target.magnitude() < 0.0005f && vel.magnitude() > 0.0005f);
+                    const bool isReversing = (absTgt > 0.002f) && (absPos > 0.002f) && ((tgt * p) < 0.f);
+                    const bool isDecelerating = !isReversing && (((err * v) < 0.f) || (absTgt < absPos * 0.85f));
 
-                    const float omega = isBraking ? omegaBrake : omegaAccel;
-                    const float zeta = isBraking ? zetaBrake : zetaAccel;
+                    float omega = omegaAccel;
+                    float zeta = zetaAccel;
+
+                    if (isReversing)
+                    {
+                        omega = omegaReverse;
+                        zeta = zetaReverse;
+                    }
+                    else if (isDecelerating)
+                    {
+                        omega = omegaBrake;
+                        const float dynamicZeta = zetaBrake - energyRelease * 0.25f;
+                        const float settleT = (settleRadius > EPS) ? std::clamp(1.0f - (absErr / settleRadius), 0.f, 1.f) : 1.f;
+                        const float settleBoost = settleT * settleT * (0.26f * (1.0f - 0.60f * energyRelease));
+                        zeta = std::max(0.44f, dynamicZeta + settleBoost);
+                    }
 
                     const float k = omega * omega;
                     const float c = 2.0f * zeta * omega;
 
-                    Fvector accel;
-                    accel.mul(err, k);
-                    accel.mad(vel, -c);
+                    const float accel = (err * k) - (v * c);
+                    v += accel * subDt;
+                    p += v * subDt;
 
-                    vel.mad(accel, subDt);
-                    pos.mad(vel, subDt);
-                }
+                    if (absTgt < 0.0001f && _abs(p) < 0.00004f && _abs(v) < 0.0004f)
+                    {
+                        p = 0.f;
+                        v = 0.f;
+                    }
+                };
+
+                SolveAxis(pos.x, vel.x, target.x);
+                SolveAxis(pos.y, vel.y, target.y);
+                SolveAxis(pos.z, vel.z, target.z);
             }
         };
 
@@ -1054,10 +1019,12 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
             u16 itemId = u16(-1);
             float timeAccum = 0.f;
             float holdEnergy = 0.f;
+            float flickEnergy = 0.f;
             Fvector prevCamDir{0.f, 0.f, 1.f};
             float prevYawVel = 0.f;
             float prevPitchVel = 0.f;
             Fvector prevArmVel{0.f, 0.f, 0.f};
+            Fvector filteredArmAccel{0.f, 0.f, 0.f};
 
             AsymSpring3D armSpring;
             AsymSpring3D wristSpring;
@@ -1068,10 +1035,12 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
                 itemId = id;
                 timeAccum = 0.f;
                 holdEnergy = 0.f;
+                flickEnergy = 0.f;
                 prevCamDir = camDir;
                 prevYawVel = 0.f;
                 prevPitchVel = 0.f;
                 prevArmVel.set(0.f, 0.f, 0.f);
+                filteredArmAccel.set(0.f, 0.f, 0.f);
                 armSpring.Reset();
                 wristSpring.Reset();
             }
@@ -1096,7 +1065,7 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
 
         phys.timeAccum += simDt;
 
-        // 1. Mouse velocity & non-linear sweep curve
+        // 1. Velocidade angular da câmera (sem somar delta da deadzone para não anular s_visPitchOff)
         Fvector diffDir;
         diffDir.sub(curDir, phys.prevCamDir);
         phys.prevCamDir = curDir;
@@ -1106,22 +1075,30 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
         clamp(yawVel, -14.f, 14.f);
         clamp(pitchVel, -14.f, 14.f);
 
-        const float nlYawVel = yawVel * (1.0f + 0.16f * _abs(yawVel));
-        const float nlPitchVel = pitchVel * (1.0f + 0.14f * _abs(pitchVel));
+        const float turnActivity = _sqrt(yawVel * yawVel + pitchVel * pitchVel);
+        const float nlGain = 1.0f + 0.14f * std::min(turnActivity, 10.f);
+        const float nlYawVel = yawVel * nlGain;
+        const float nlPitchVel = pitchVel * nlGain;
 
         float yawAccel = (yawVel - phys.prevYawVel) / simDt;
         float pitchAccel = (pitchVel - phys.prevPitchVel) / simDt;
         clamp(yawAccel, -150.f, 150.f);
         clamp(pitchAccel, -150.f, 150.f);
 
-        const bool yawReversal = (yawVel * phys.prevYawVel) < -0.25f;
-        const bool pitchReversal = (pitchVel * phys.prevPitchVel) < -0.25f;
         phys.prevYawVel = yawVel;
         phys.prevPitchVel = pitchVel;
 
-        const float turnActivity = _sqrt(yawVel * yawVel + pitchVel * pitchVel);
         phys.holdEnergy = phys.holdEnergy * (1.0f - 2.5f * simDt) + turnActivity * 0.35f * simDt;
         clamp(phys.holdEnergy, 0.f, 1.f);
+
+        const float fastInput = std::max(0.f, turnActivity - 1.35f);
+        const float flickAttack = std::clamp(1.0f - expf(-16.0f * simDt), 0.f, 1.f);
+        const float flickDecay = std::clamp(1.0f - expf(-3.6f * simDt), 0.f, 1.f);
+        if (fastInput > 0.f)
+            phys.flickEnergy += (std::clamp(fastInput * 0.24f, 0.f, 1.f) - phys.flickEnergy) * flickAttack;
+        else
+            phys.flickEnergy += (0.f - phys.flickEnergy) * flickDecay;
+        clamp(phys.flickEnergy, 0.f, 1.f);
 
         CWeapon* wpn = smart_cast<CWeapon*>(this);
         float zoomBlend = wpn ? wpn->GetZRotatingFactor() : (IsZoomed() ? 1.0f : 0.0f);
@@ -1133,52 +1110,55 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
         const float posScale = (1.0f - (isStrictOptic ? 0.88f : 0.65f) * zoomBlend) * power * g_freeaim_wpn_sway * adsMult;
         const float rotScale = (1.0f - (isStrictOptic ? 0.80f : 0.50f) * zoomBlend) * power * g_freeaim_wpn_sway * adsMult;
 
-        // 2. Heavy ARM spring
-        const float arcDipY = -_abs(nlYawVel) * 0.0042f - nlPitchVel * 0.0025f;
-        const float arcTuckZ = -_abs(nlYawVel) * 0.0065f - _abs(nlPitchVel) * 0.0038f;
+        // 2. Mola pesada do BRAÇO/OMBRO (Y calibrado para não anular o pitch do free-aim na diagonal)
+        const float radialSpeed = turnActivity * nlGain;
+        const float arcTuckZ = -radialSpeed * 0.0055f;
 
         Fvector armTarget;
-        armTarget.x = (-nlYawVel * 0.022f - yawAccel * 0.00055f) * posScale;
-        armTarget.y = (-nlPitchVel * 0.018f - pitchAccel * 0.00045f + arcDipY * posScale);
+        armTarget.x = (-nlYawVel * 0.021f - yawAccel * 0.00045f) * posScale;
+        armTarget.y = (-nlPitchVel * 0.0095f - pitchAccel * 0.00022f) * posScale;
         armTarget.z = (arcTuckZ * posScale);
 
         const float maxArmX = 0.095f * (1.0f - 0.65f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
-        const float maxArmY = 0.075f * (1.0f - 0.65f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
+        const float maxArmY = 0.055f * (1.0f - 0.65f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
         const float maxArmZ = 0.085f * (1.0f - 0.65f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
         clamp(armTarget.x, -maxArmX, maxArmX);
         clamp(armTarget.y, -maxArmY, maxArmY);
         clamp(armTarget.z, -maxArmZ, maxArmZ * 0.5f);
 
-        if (yawReversal)
-            phys.armSpring.vel.x -= yawAccel * 0.0020f * posScale;
-        if (pitchReversal)
-            phys.armSpring.vel.y -= pitchAccel * 0.0016f * posScale;
+        const float armOmegaAccel = (9.8f + 4.2f * zoomBlend) * g_freeaim_wpn_speed;
+        const float armZetaAccel = (0.90f + 0.06f * zoomBlend) * g_freeaim_wpn_damping;
+        const float armOmegaBrake = (12.4f + 5.0f * zoomBlend) * g_freeaim_wpn_speed;
+        const float armZetaBrake = (0.88f + 0.08f * zoomBlend) * g_freeaim_wpn_damping;
+        const float armOmegaReverse = (15.0f + 5.4f * zoomBlend) * g_freeaim_wpn_speed;
+        const float armZetaReverse = (0.82f + 0.08f * zoomBlend) * g_freeaim_wpn_damping;
 
-        const float armOmegaAccel = (8.8f + 4.2f * zoomBlend) * g_freeaim_wpn_speed;
-        const float armZetaAccel = (0.86f + 0.08f * zoomBlend) * g_freeaim_wpn_damping;
-        const float armOmegaBrake = (10.2f + 4.8f * zoomBlend) * g_freeaim_wpn_speed;
-        const float armZetaBrake = (0.54f + 0.16f * zoomBlend) * g_freeaim_wpn_damping;
+        phys.armSpring.Update(armTarget, simDt, phys.flickEnergy * 0.75f, 0.014f, armOmegaAccel, armZetaAccel, armOmegaBrake, armZetaBrake, armOmegaReverse, armZetaReverse);
 
-        phys.armSpring.Update(armTarget, simDt, armOmegaAccel, armZetaAccel, armOmegaBrake, armZetaBrake);
         clamp(phys.armSpring.pos.x, -maxArmX * 1.25f, maxArmX * 1.25f);
         clamp(phys.armSpring.pos.y, -maxArmY * 1.25f, maxArmY * 1.25f);
         clamp(phys.armSpring.pos.z, -maxArmZ * 1.25f, maxArmZ * 0.65f);
 
-        Fvector armAccel;
-        armAccel.sub(phys.armSpring.vel, phys.prevArmVel);
-        armAccel.mul(1.0f / simDt);
+        Fvector rawArmAccel;
+        rawArmAccel.sub(phys.armSpring.vel, phys.prevArmVel);
+        rawArmAccel.mul(1.0f / simDt);
         phys.prevArmVel = phys.armSpring.vel;
+        clamp(rawArmAccel.x, -12.f, 12.f);
+        clamp(rawArmAccel.y, -12.f, 12.f);
+        clamp(rawArmAccel.z, -12.f, 12.f);
 
-        // 3. WRIST & BARREL spring
-        const float crossRollFromYaw = -phys.wristSpring.pos.x * 0.35f * g_freeaim_wpn_roll;
-        const float crossPitchFromYaw = -_abs(phys.wristSpring.pos.x) * 0.08f;
+        const float accelSmooth = std::clamp(1.0f - expf(-35.0f * simDt), 0.f, 1.f);
+        phys.filteredArmAccel.lerp(phys.filteredArmAccel, rawArmAccel, accelSmooth);
 
-        const float barrelYaw = (-nlYawVel * 0.056f + armAccel.x * 0.045f) * rotScale;
-        const float barrelPitch = (-nlPitchVel * 0.048f + armAccel.y * 0.040f + _abs(nlYawVel) * 0.009f) * rotScale + crossPitchFromYaw;
-        const float barrelRoll = (-nlYawVel * 0.115f - armAccel.x * 0.070f) * rotScale * g_freeaim_wpn_roll + crossRollFromYaw;
+        // 3. Mola do PULSO E CANO
+        const float crossRollFromYaw = -phys.wristSpring.pos.x * 0.28f * g_freeaim_wpn_roll;
+
+        const float barrelYaw = (-nlYawVel * 0.054f + phys.filteredArmAccel.x * 0.040f) * rotScale;
+        const float barrelPitch = (-nlPitchVel * 0.032f + phys.filteredArmAccel.y * 0.028f) * rotScale;
+        const float barrelRoll = (-nlYawVel * 0.110f - phys.filteredArmAccel.x * 0.060f) * rotScale * g_freeaim_wpn_roll + crossRollFromYaw;
 
         const float maxYaw = 0.42f * (1.0f - (isStrictOptic ? 0.80f : 0.55f) * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
-        const float maxPitch = 0.36f * (1.0f - (isStrictOptic ? 0.80f : 0.55f) * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
+        const float maxPitch = 0.28f * (1.0f - (isStrictOptic ? 0.80f : 0.55f) * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
         const float maxRoll = 0.64f * (1.0f - (isStrictOptic ? 0.80f : 0.52f) * zoomBlend) * g_freeaim_wpn_max_angle * g_freeaim_wpn_roll * adsMult;
 
         Fvector wristTarget;
@@ -1189,24 +1169,28 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
         clamp(wristTarget.y, -maxPitch, maxPitch);
         clamp(wristTarget.z, -maxRoll, maxRoll);
 
-        const float wristOmegaAccel = (13.5f + 5.5f * zoomBlend) * g_freeaim_wpn_speed;
-        const float wristZetaAccel = (0.80f + 0.10f * zoomBlend) * g_freeaim_wpn_damping;
-        const float wristOmegaBrake = (15.2f + 6.0f * zoomBlend) * g_freeaim_wpn_speed;
-        const float wristZetaBrake = (0.48f + 0.18f * zoomBlend) * g_freeaim_wpn_damping;
+        const float wristOmegaAccel = (12.8f + 5.2f * zoomBlend) * g_freeaim_wpn_speed;
+        const float wristZetaAccel = (0.88f + 0.08f * zoomBlend) * g_freeaim_wpn_damping;
+        const float wristOmegaBrake = (16.8f + 6.2f * zoomBlend) * g_freeaim_wpn_speed;
+        const float wristZetaBrake = (0.86f + 0.10f * zoomBlend) * g_freeaim_wpn_damping;
+        const float wristOmegaReverse = (20.2f + 6.8f * zoomBlend) * g_freeaim_wpn_speed;
+        const float wristZetaReverse = (0.78f + 0.10f * zoomBlend) * g_freeaim_wpn_damping;
 
-        phys.wristSpring.Update(wristTarget, simDt, wristOmegaAccel, wristZetaAccel, wristOmegaBrake, wristZetaBrake);
+        phys.wristSpring.Update(wristTarget, simDt, phys.flickEnergy, 0.048f, wristOmegaAccel, wristZetaAccel, wristOmegaBrake, wristZetaBrake, wristOmegaReverse,
+                                wristZetaReverse);
+
         clamp(phys.wristSpring.pos.x, -maxYaw * 1.25f, maxYaw * 1.25f);
         clamp(phys.wristSpring.pos.y, -maxPitch * 1.25f, maxPitch * 1.25f);
         clamp(phys.wristSpring.pos.z, -maxRoll * 1.25f, maxRoll * 1.25f);
 
-        // 4. Organic human hold micro-drift
+        // 4. Micro-deriva orgânica da empunhadura humana
         const float driftAmp = (0.0014f + 0.0018f * phys.holdEnergy) * (1.0f - 0.65f * zoomBlend);
         const float driftX = _sin(phys.timeAccum * 1.45f) * driftAmp;
         const float driftY = _cos(phys.timeAccum * 2.15f + 0.7f) * driftAmp * 0.85f;
         const float driftRoll = _sin(phys.timeAccum * 1.15f + 1.3f) * driftAmp * 2.4f;
 
-        // 5. Dynamic elbow/wrist pivot
-        const float sweepPull = std::min(_abs(nlYawVel) * 0.012f, 0.072f);
+        // 5. Pivô dinâmico cotovelo/pulso
+        const float sweepPull = std::min(radialSpeed * 0.011f, 0.072f);
         Fvector wristPivot{0.0f, -0.055f, -0.16f - sweepPull};
         wristPivot.mul(1.0f - 0.55f * zoomBlend);
 
@@ -1352,7 +1336,7 @@ void CHudItem::UpdateHudAdditional(Fmatrix& trans, const bool need_update_collis
                 current_moving_rot.set(Fvector{});
             }
 
-            current_moving_rot.mul(-PI / 180.f); // 
+            current_moving_rot.mul(-PI / 180.f); //
             if (g_freeaim_enabled)
                 current_moving_rot.mul(0.35f);
 
@@ -1408,7 +1392,7 @@ void CHudItem::UpdateHudAdditional(Fmatrix& trans, const bool need_update_collis
                 current_jump_rot.set(Fvector{});
             }
 
-			float koef = iMovingState & mcLanding2 ? 1.3 : 1.0;
+            float koef = iMovingState & mcLanding2 ? 1.3 : 1.0;
             current_jump_offs.mul(koef);
             current_jump_rot.mul(koef);
             current_jump_rot.mul(-PI / 180.f); // Преобразуем углы в радианы
@@ -1609,7 +1593,7 @@ void CHudItem::UpdateHudAdditional(Fmatrix& trans, const bool need_update_collis
         hud_rotation_part.rotateZ(current_difference[1].z);
         hud_rotation.mulA_43(hud_rotation_part);
 
-        //Msg("--[%s] summary_offset: [%f,%f,%f]", __FUNCTION__, summary_offset.x, summary_offset.y, summary_offset.z);
+        // Msg("--[%s] summary_offset: [%f,%f,%f]", __FUNCTION__, summary_offset.x, summary_offset.y, summary_offset.z);
 
         hud_rotation.translate_over(summary_offset);
         trans.mulB_43(hud_rotation);
@@ -1736,7 +1720,7 @@ void CHudItem::CWeaponBobbing::Update(Fmatrix& m, Fmatrix& m2)
             ST = m_fSpeedWalk * fTime * k;
         }
 
-       if (g_freeaim_enabled && !ControllerCondition)
+        if (g_freeaim_enabled && !ControllerCondition)
             A *= 0.25f;
 
         float _sinA = _abs(_sin(ST) * A) * fReminderFactor;

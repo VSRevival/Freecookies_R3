@@ -164,7 +164,7 @@ CActor::CActor() : CEntityAlive(), current_ik_cam_shift(0)
     Device.seqRender.Add(this, REG_PRIORITY_LOW);
 #endif
 
-    //разрешить использование пояса в inventory
+    // разрешить использование пояса в inventory
     inventory().SetBeltUseful(true);
 
     m_pPersonWeLookingAt = NULL;
@@ -375,11 +375,11 @@ void CActor::Load(LPCSTR section)
 
     character_physics_support()->in_Load(section);
 
-    //загрузить параметры эффектора
+    // загрузить параметры эффектора
     //	LoadShootingEffector	("shooting_effector");
     LoadSleepEffector("sleep_effector");
 
-    //загрузить параметры смещения firepoint
+    // загрузить параметры смещения firepoint
     m_vMissileOffset = pSettings->r_fvector3(section, "missile_throw_offset");
 
     // Weapons				= xr_new<CWeaponList> (this);
@@ -753,7 +753,7 @@ void CActor::g_Physics(Fvector& _accel, float jump, float dt)
             SetHitInfo(this, NULL, 0, Fvector().set(0, 0, 0), hdir);
             //				Hit
             //(m_PhysicMovementControl->gcontact_HealthLost,hdir,di->DamageInitiator(),m_PhysicMovementControl->ContactBone(),di->HitPos(),0.f,ALife::eHitTypeStrike);//s16(6 +
-            //2*::Random.randI(0,2))
+            // 2*::Random.randI(0,2))
             if (Level().CurrentControlEntity() == this)
             {
                 SHit HDS = SHit(character_physics_support()->movement()->gcontact_HealthLost, hdir, di->DamageInitiator(), character_physics_support()->movement()->ContactBone(),
@@ -876,7 +876,7 @@ void CActor::UpdateCL()
             HUD().SetCrosshairDisp(0.f);
             HUD().ShowCrosshair(false);
 
-           // Очищаем информацию об оружии в шейдерах
+            // Очищаем информацию об оружии в шейдерах
             shader_exports.set_hud_params({});
         }
     }
@@ -989,7 +989,7 @@ void CActor::shedule_Update(u32 DT)
         // Msg("---No hud view found, all items detached.");
     }
 
-    //обновление инвентаря
+    // обновление инвентаря
     if (!updated)
         inventory().RestoreBeltOrder();
     UpdateInventoryOwner(DT);
@@ -1089,7 +1089,7 @@ void CActor::shedule_Update(u32 DT)
     }
     else if (!m_holder)
     {
-        //Этот код не должен быть взван
+        // Этот код не должен быть взван
         R_ASSERT(0);
     }
 
@@ -1102,7 +1102,7 @@ void CActor::shedule_Update(u32 DT)
 
     inherited::shedule_Update(DT);
 
-    //эффектор включаемый при ходьбе
+    // эффектор включаемый при ходьбе
     if (!m_holder)
     {
         if (!pCamBobbing)
@@ -1113,7 +1113,7 @@ void CActor::shedule_Update(u32 DT)
         pCamBobbing->SetState(mstate_real, conditions().IsLimping(), IsZoomAimingMode());
     }
 
-    //звук тяжелого дыхания при уталости и хромании
+    // звук тяжелого дыхания при уталости и хромании
     if (this == Level().CurrentControlEntity())
     {
         if (conditions().IsLimping() && g_Alive())
@@ -1156,11 +1156,11 @@ void CActor::shedule_Update(u32 DT)
             m_BloodSnd.stop();
     }
 
-    //если в режиме HUD, то сама модель актера не рисуется
+    // если в режиме HUD, то сама модель актера не рисуется
     const bool hud_view = m_holder ? m_holder->HUDView() : cam_active == eacFirstEye;
     setVisible(!character_physics_support()->IsRemoved() && !hud_view);
 
-    //что актер видит перед собой
+    // что актер видит перед собой
     collide::rq_result& RQ = HUD().GetCurrentRayQuery();
     auto active_hud = smart_cast<CHudItem*>(inventory().ActiveItem());
     const bool can_use = !active_hud || active_hud->GetState() == CHudItem::eIdle || !Core.Features.test(xrCore::Feature::busy_actor_restrictions);
@@ -1233,7 +1233,7 @@ void CActor::shedule_Update(u32 DT)
 
     //	UpdateSleep									();
 
-    //для свойст артефактов, находящихся на поясе
+    // для свойст артефактов, находящихся на поясе
     UpdateArtefactsOnBelt();
     if (!m_holder)
         m_pPhysics_support->in_shedule_Update(DT);
@@ -1241,10 +1241,10 @@ void CActor::shedule_Update(u32 DT)
     updated = true;
 };
 
-//#include "debug_renderer.h"
+// #include "debug_renderer.h"
 void CActor::renderable_Render(u32 context_id, IRenderable* root)
 {
-//    if (!psAI_Flags.test(aiStalker))
+    //    if (!psAI_Flags.test(aiStalker))
     {
         inherited::renderable_Render(context_id, root);
 
@@ -1360,10 +1360,7 @@ float CActor::Radius() const
 
 bool CActor::use_bolts() const { return CInventoryOwner::use_bolts(); };
 
-void CActor::OnItemTake(CInventoryItem* inventory_item)
-{
-    CInventoryOwner::OnItemTake(inventory_item);
-}
+void CActor::OnItemTake(CInventoryItem* inventory_item) { CInventoryOwner::OnItemTake(inventory_item); }
 
 void CActor::OnItemDrop(CInventoryItem* inventory_item)
 {
@@ -1734,11 +1731,11 @@ bool CActor::can_attach(const CInventoryItem* inventory_item) const
     if (!item || /*!item->enabled() ||*/ !item->can_be_attached())
         return (false);
 
-    //можно ли присоединять объекты такого типа
+    // можно ли присоединять объекты такого типа
     if (m_attach_item_sections.end() == std::find(m_attach_item_sections.begin(), m_attach_item_sections.end(), inventory_item->object().cNameSect()))
         return false;
 
-    //если уже есть присоединненый объет такого типа
+    // если уже есть присоединненый объет такого типа
     if (attached(inventory_item->object().cNameSect()))
         return false;
 
@@ -1888,7 +1885,7 @@ void CActor::RepackAmmo()
                 }
             }
         }
-        //чистим массив от обработанных пачек
+        // чистим массив от обработанных пачек
         _ammo.erase(std::remove_if(_ammo.begin(), _ammo.end(), [asect](CWeaponAmmo* a) { return a->cNameSect() == asect; }), _ammo.end());
     }
 }
@@ -2040,7 +2037,7 @@ void CActor::UpdateFreeAimDeadzone(float dt)
 
     if (safeDt > 0.f)
     {
-        m_fAimSwingActivity = std::min(m_fAimSwingActivity, 0.35f) * expf(-75.0f * safeDt);
+        m_fAimSwingActivity *= expf(-12.0f * safeDt);
         if (_abs(m_fAimSwingActivity) < 0.001f)
             m_fAimSwingActivity = 0.f;
     }
@@ -2146,48 +2143,48 @@ void CActor::UpdateFreeAimDeadzone(float dt)
 
         if (g_freeaim_ads_align_cam != 0)
         {
-            const float clampAlpha = std::clamp(1.f - expf(-22.0f * safeDt), 0.f, 1.f);
+            const float nx = m_fAimYawOffset / maxAngles.x;
+            const float ny = m_fAimPitchOffset / maxAngles.y;
+            const float radial = _sqrt(nx * nx + ny * ny);
 
-            if (m_fAimYawOffset > maxAngles.x)
-                m_fAimYawOffset += (maxAngles.x - m_fAimYawOffset) * clampAlpha;
-            else if (m_fAimYawOffset < -maxAngles.x)
-                m_fAimYawOffset += (-maxAngles.x - m_fAimYawOffset) * clampAlpha;
-
-            if (m_fAimPitchOffset > maxAngles.y)
-                m_fAimPitchOffset += (maxAngles.y - m_fAimPitchOffset) * clampAlpha;
-            else if (m_fAimPitchOffset < -maxAngles.y)
-                m_fAimPitchOffset += (-maxAngles.y - m_fAimPitchOffset) * clampAlpha;
-            if (wpn && wpn->IsZoomed())
+            if (g_freeaim_ads_align_cam != 0)
             {
-                const float alignRate = (g_freeaim_ads_center > 0.f) ? g_freeaim_ads_center : 4.5f;
-                const float alignAlpha = std::clamp(1.f - expf(-alignRate * safeDt), 0.f, 1.f);
-                m_fAimYawOffset += (0.f - m_fAimYawOffset) * alignAlpha;
-                m_fAimPitchOffset += (0.f - m_fAimPitchOffset) * alignAlpha;
-            }
+                const float clampAlpha = std::clamp(1.f - expf(-22.0f * safeDt), 0.f, 1.f);
 
-            if (firstEye)
+                if (radial > 1.0f)
+                {
+                    const float targetYaw = (nx / radial) * maxAngles.x;
+                    const float targetPitch = (ny / radial) * maxAngles.y;
+                    m_fAimYawOffset += (targetYaw - m_fAimYawOffset) * clampAlpha;
+                    m_fAimPitchOffset += (targetPitch - m_fAimPitchOffset) * clampAlpha;
+                }
+
+                if (wpn && wpn->IsZoomed())
+                {
+                    const float alignRate = (g_freeaim_ads_center > 0.f) ? g_freeaim_ads_center : 4.5f;
+                    const float alignAlpha = std::clamp(1.f - expf(-alignRate * safeDt), 0.f, 1.f);
+                    m_fAimYawOffset += (0.f - m_fAimYawOffset) * alignAlpha;
+                    m_fAimPitchOffset += (0.f - m_fAimPitchOffset) * alignAlpha;
+                }
+
+                if (firstEye)
+                {
+                    const float camDeltaYaw = prevYaw - m_fAimYawOffset;
+                    const float camDeltaPitch = prevPitch - m_fAimPitchOffset;
+                    if (!fis_zero(camDeltaYaw))
+                        firstEye->Move((camDeltaYaw < 0.f) ? kLEFT : kRIGHT, _abs(camDeltaYaw));
+                    if (!fis_zero(camDeltaPitch))
+                        firstEye->Move((camDeltaPitch > 0.f) ? kUP : kDOWN, _abs(camDeltaPitch));
+                }
+            }
+            else if (radial > 1.0f)
             {
-                const float camDeltaYaw = prevYaw - m_fAimYawOffset;
-                const float camDeltaPitch = prevPitch - m_fAimPitchOffset;
-                if (!fis_zero(camDeltaYaw))
-                    firstEye->Move((camDeltaYaw < 0.f) ? kLEFT : kRIGHT, _abs(camDeltaYaw));
-                if (!fis_zero(camDeltaPitch))
-                    firstEye->Move((camDeltaPitch > 0.f) ? kUP : kDOWN, _abs(camDeltaPitch));
+                const float boundAlpha = std::clamp(1.f - expf(-16.0f * safeDt), 0.f, 1.f);
+                const float targetYaw = (nx / radial) * maxAngles.x;
+                const float targetPitch = (ny / radial) * maxAngles.y;
+                m_fAimYawOffset += (targetYaw - m_fAimYawOffset) * boundAlpha;
+                m_fAimPitchOffset += (targetPitch - m_fAimPitchOffset) * boundAlpha;
             }
-        }
-        else
-        {
-            const float boundAlpha = std::clamp(1.f - expf(-16.0f * safeDt), 0.f, 1.f);
-
-            if (m_fAimYawOffset > maxAngles.x)
-                m_fAimYawOffset += (maxAngles.x - m_fAimYawOffset) * boundAlpha;
-            else if (m_fAimYawOffset < -maxAngles.x)
-                m_fAimYawOffset += (-maxAngles.x - m_fAimYawOffset) * boundAlpha;
-
-            if (m_fAimPitchOffset > maxAngles.y)
-                m_fAimPitchOffset += (maxAngles.y - m_fAimPitchOffset) * boundAlpha;
-            else if (m_fAimPitchOffset < -maxAngles.y)
-                m_fAimPitchOffset += (-maxAngles.y - m_fAimPitchOffset) * boundAlpha;
         }
 
         if (_abs(m_fAimYawOffset) < 0.0001f)

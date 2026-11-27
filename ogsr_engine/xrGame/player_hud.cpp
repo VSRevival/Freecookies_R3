@@ -9,25 +9,23 @@
 #include "weapon.h"
 #include "../xr_3da/camerabase.h"
 
-
 ENGINE_API extern float psHUD_FOV;
 
 player_hud* g_player_hud{};
-
 
 // Рассчитать стартовую секунду анимации --#SM+#--
 float CalculateMotionStartSeconds(float fStartFromTime, float fMotionLength)
 {
     R_ASSERT(fStartFromTime >= -1.0f);
 
-    //if (fStartFromTime >= 0.0f)
-    //{ 
-    //    // Выставляем время в точных значениях
-    //    clamp(fStartFromTime, 0.0f, fMotionLength);
-    //    return abs(fStartFromTime);
-    //}
-    //else
-    {   // Выставляем время в процентных значениях (от всей длины анимации)
+    // if (fStartFromTime >= 0.0f)
+    //{
+    //     // Выставляем время в точных значениях
+    //     clamp(fStartFromTime, 0.0f, fMotionLength);
+    //     return abs(fStartFromTime);
+    // }
+    // else
+    { // Выставляем время в процентных значениях (от всей длины анимации)
         return (abs(fStartFromTime) * fMotionLength);
     }
 }
@@ -38,10 +36,7 @@ player_hud_motion* player_hud_motion_container::find_motion(const shared_str& na
     return it != m_anims.end() ? &it->second : nullptr;
 }
 
-static bool is_optional_hud_motion_alias(const shared_str& name)
-{
-    return 0 == xr_strcmp(name.c_str(), "anm_shoot_aim");
-}
+static bool is_optional_hud_motion_alias(const shared_str& name) { return 0 == xr_strcmp(name.c_str(), "anm_shoot_aim"); }
 
 void player_hud_motion_container::load(bool has_separated_hands, IKinematicsAnimated* model, IKinematicsAnimated* animatedHudItem, const shared_str& sect)
 {
@@ -50,8 +45,8 @@ void player_hud_motion_container::load(bool has_separated_hands, IKinematicsAnim
 
     for (const auto& [name, anm] : pSettings->r_section(sect).Data)
     {
-        if ((strstr(name.c_str(), "anm_") == name.c_str() || strstr(name.c_str(), "anim_") == name.c_str()) 
-            && !strstr(name.c_str(), "_speed_k") && !strstr(name.c_str(), "_start_k") && !strstr(name.c_str(), "_stop_k") && !strstr(name.c_str(), "_effector"))
+        if ((strstr(name.c_str(), "anm_") == name.c_str() || strstr(name.c_str(), "anim_") == name.c_str()) && !strstr(name.c_str(), "_speed_k") &&
+            !strstr(name.c_str(), "_start_k") && !strstr(name.c_str(), "_stop_k") && !strstr(name.c_str(), "_effector"))
         {
             player_hud_motion pm;
 
@@ -187,11 +182,8 @@ void player_hud_motion_container::load(bool has_separated_hands, IKinematicsAnim
             {
                 if (has_separated_hands && is_optional_hud_motion_alias(name))
                 {
-                    Msg("! [%s] optional motion [%s](%s) not found in section [%s]; alias skipped, normal fire animation will be used",
-                        __FUNCTION__,
-                        pm.m_base_name.c_str(),
-                        name.c_str(),
-                        sect.c_str());
+                    Msg("! [%s] optional motion [%s](%s) not found in section [%s]; alias skipped, normal fire animation will be used", __FUNCTION__, pm.m_base_name.c_str(),
+                        name.c_str(), sect.c_str());
                     continue;
                 }
 
@@ -275,13 +267,9 @@ void attachable_hud_item::update(bool bForce)
         ka->dcast_PKinematics()->CalculateBones_Invalidate();
         ka->dcast_PKinematics()->CalculateBones(TRUE);
     }
-
 }
 
-player_hud_motion* attachable_hud_item::find_motion(const shared_str& name)
-{ 
-    return m_hand_motions.find_motion(name); 
-}
+player_hud_motion* attachable_hud_item::find_motion(const shared_str& name) { return m_hand_motions.find_motion(name); }
 
 void attachable_hud_item::setup_firedeps(firedeps& fd)
 {
@@ -302,7 +290,7 @@ void attachable_hud_item::setup_firedeps(firedeps& fd)
             m_item_transform.transform_tiny(fd.vLastShootPoint);
             fd.vLastShootPoint.add(Device.vCameraPosition);
         }
-        else //На ТЧ - стволах fire_point живет от стволов отдельной жизнью, поэтому если пытаться там править координаты - всё плывёт, оставим как есть.
+        else // На ТЧ - стволах fire_point живет от стволов отдельной жизнью, поэтому если пытаться там править координаты - всё плывёт, оставим как есть.
             fd.vLastShootPoint = fd.vLastFP;
 
         fd.vLastFD.set(0.f, 0.f, 1.f);
@@ -533,7 +521,7 @@ void hud_item_measures::load(const shared_str& sect_name, IKinematics* K)
     else
         m_hands_offset[m_hands_offset_rot][m_hands_offset_type_gl] = READ_IF_EXISTS(pSettings, r_fvector3, sect_name, val_name, Fvector{});
 
-    //ОГСР-специфичные параметры
+    // ОГСР-специфичные параметры
     xr_strconcat(val_name, "scope_zoom_offset", _prefix);
     if (is_16x9 && !pSettings->line_exist(sect_name, val_name))
         xr_strcpy(val_name, "scope_zoom_offset");
@@ -607,15 +595,13 @@ void hud_item_measures::load(const shared_str& sect_name, IKinematics* K)
     if (is_16x9 && !pSettings->line_exist(sect_name, val_name))
         xr_strcpy(val_name, "lowered_hud_offset_pos");
     static const Fvector kLoweredHudOffset{0.1f, -0.03f, 0.f};
-    m_hands_offset[m_hands_offset_pos][m_hands_offset_type_lowered] =
-        READ_IF_EXISTS(pSettings, r_fvector3, sect_name, val_name, kLoweredHudOffset);
+    m_hands_offset[m_hands_offset_pos][m_hands_offset_type_lowered] = READ_IF_EXISTS(pSettings, r_fvector3, sect_name, val_name, kLoweredHudOffset);
 
     strconcat(sizeof(val_name), val_name, "lowered_hud_offset_rot", _prefix);
     if (is_16x9 && !pSettings->line_exist(sect_name, val_name))
         xr_strcpy(val_name, "lowered_hud_offset_rot");
     static const Fvector kLoweredHudRotate{0.1f, -0.8f, 0.1f};
-    m_hands_offset[m_hands_offset_rot][m_hands_offset_type_lowered] =
-        READ_IF_EXISTS(pSettings, r_fvector3, sect_name, val_name, kLoweredHudRotate);
+    m_hands_offset[m_hands_offset_rot][m_hands_offset_type_lowered] = READ_IF_EXISTS(pSettings, r_fvector3, sect_name, val_name, kLoweredHudRotate);
 
     if (useCopFirePoint) // cop configs
     {
@@ -715,10 +701,10 @@ u32 attachable_hud_item::anim_play(const shared_str& anm_name_b, BOOL bMixIn, co
 
             M2 = ka->ID_Cycle_Safe(item_anm_name);
         }
-        
+
         if (!M2.valid())
             M2 = ka->ID_Cycle_Safe("idle");
-        
+
         R_ASSERT3(M2.valid(), "model has no motion [idle] ", m_visual_name.c_str());
 
         if (m_has_separated_hands)
@@ -836,7 +822,8 @@ void player_hud::load(const shared_str& player_hud_sect, bool force)
     if (!force && player_hud_sect == m_sect_name)
         return;
 
-    if (script_override_arms) return;
+    if (script_override_arms)
+        return;
 
     const bool b_reload = m_model != nullptr || m_model_2 != nullptr;
     if (m_model)
@@ -913,7 +900,6 @@ void player_hud::load(const shared_str& player_hud_sect, bool force)
     m_model_2->dcast_PKinematics()->CalculateBones_Invalidate();
     m_model_2->dcast_PKinematics()->CalculateBones(TRUE);
 
-
     m_model->dcast_RenderVisual()->MarkAsHot(true);
     m_model_2->dcast_RenderVisual()->MarkAsHot(true);
 }
@@ -948,10 +934,10 @@ void player_hud::render_item_ui()
 
 void player_hud::render_hud(u32 context_id, IRenderable* root)
 {
-    //if (!m_attached_items[0] && !m_attached_items[1])
-    //    return;
+    // if (!m_attached_items[0] && !m_attached_items[1])
+    //     return;
 
-	bool b_r0 = ((m_attached_items[0] && m_attached_items[0]->need_renderable()) || script_anim_part == 0 || script_anim_part == 2);
+    bool b_r0 = ((m_attached_items[0] && m_attached_items[0]->need_renderable()) || script_anim_part == 0 || script_anim_part == 2);
     bool b_r1 = ((m_attached_items[1] && m_attached_items[1]->need_renderable()) || script_anim_part == 1 || script_anim_part == 2);
 
     if (!b_r0 && !b_r1)
@@ -994,7 +980,8 @@ u32 player_hud::motion_length(const shared_str& anim_name, const shared_str& hud
     if (!pm)
         return 100; // ms TEMPORARY
     ASSERT_FMT(pm, "hudItem model [%s] has no motion with alias [%s]", hud_name.c_str(), anim_name.c_str());
-    return motion_length(pm->params, pm->m_animations[0], md, pi->m_has_separated_hands ? m_model : smart_cast<IKinematicsAnimated*>(pi->m_model), speed == 1.f ? pm->params.speed_k : speed);
+    return motion_length(pm->params, pm->m_animations[0], md, pi->m_has_separated_hands ? m_model : smart_cast<IKinematicsAnimated*>(pi->m_model),
+                         speed == 1.f ? pm->params.speed_k : speed);
 }
 
 u32 player_hud::motion_length(const motion_params& P, const motion_descr& M, const CMotionDef*& md, IKinematicsAnimated* itemModel, float speed)
@@ -1021,7 +1008,6 @@ u32 player_hud::motion_length(const motion_params& P, const motion_descr& M, con
 
 void player_hud::update(const Fmatrix& cam_trans)
 {
-  
     static bool need_update_collision{};
     need_update_collision = !need_update_collision;
     bool need_update_collision_local = need_update_collision;
@@ -1031,7 +1017,7 @@ void player_hud::update(const Fmatrix& cam_trans)
     Fmatrix trans = cam_trans;
     Fmatrix trans_b = cam_trans;
 
-   CActor* pActor = Actor();
+    CActor* pActor = Actor();
     float sub_z = 0.f;
 
     static float s_visYawOff = 0.f;
@@ -1103,7 +1089,7 @@ void player_hud::update(const Fmatrix& cam_trans)
 
                 auto updateFreeAimAxis = [&](float target, float& pos, float& vel) {
                     const float err = target - pos;
-                    const bool isBraking = (err * vel < 0.f) || (_abs(target) < 0.001f && _abs(vel) > 0.002f);
+                    const float isBraking = (err * vel < 0.f) || (_abs(target) < 0.001f && _abs(vel) > 0.002f);
                     const float zeta = isBraking ? (0.56f + 0.20f * zoomBlend) : (0.86f + 0.08f * zoomBlend);
                     const float c = 2.0f * zeta * omega;
 
@@ -1200,7 +1186,7 @@ void player_hud::update(const Fmatrix& cam_trans)
 
         extern int g_freeaim_ads_align_cam;
         const float adsPivotZ = (g_freeaim_ads_align_cam != 0) ? std::clamp(g_freeaim_ads_pivot_z, 0.0f, 0.22f) : 0.0f;
-        const Fvector hipPivot{0.038f, -0.124f, -0.068f};
+        const Fvector hipPivot{0.038f, -0.124f, -0.135f};
         const Fvector adsPivot{0.00f, g_freeaim_ads_pivot_y, adsPivotZ};
         Fvector activePivot;
         activePivot.lerp(hipPivot, adsPivot, zoomBlend);
@@ -1225,7 +1211,7 @@ void player_hud::update(const Fmatrix& cam_trans)
         CWeapon* wpn = m_attached_items[0] ? smart_cast<CWeapon*>(m_attached_items[0]->m_parent_hud_item) : nullptr;
         const bool isStrictOptic = wpn && (wpn->Is3dssEnabled() || wpn->UseScopeTexture());
         const float zoomBlend = wpn ? std::clamp(wpn->GetZRotatingFactor(), 0.f, 1.f) : 0.f;
-        
+
         // Braços absorvem 50% do movimento da câmera no hipfire e 60%-65% no ADS
         const float stabFactor = isStrictOptic ? (0.50f + 0.15f * zoomBlend) : (0.50f + 0.10f * zoomBlend);
 
@@ -1513,7 +1499,6 @@ void player_hud::update(const Fmatrix& cam_trans)
                 m_transform_2.mulB_43(anm->XFORM(1));
         }
     }
-
 
     if (m_attached_items[0])
         m_attached_items[0]->update(true);
@@ -2206,9 +2191,8 @@ void player_hud::updateMovementLayerState()
         anm->Stop(false);
     }
 
-    bool need_blend = (script_anim_part != u8(-1) 
-            || (m_attached_items[0] && m_attached_items[0]->m_parent_hud_item->NeedBlendAnm()) 
-            || (m_attached_items[1] && m_attached_items[1]->m_parent_hud_item->NeedBlendAnm()));
+    bool need_blend = (script_anim_part != u8(-1) || (m_attached_items[0] && m_attached_items[0]->m_parent_hud_item->NeedBlendAnm()) ||
+                       (m_attached_items[1] && m_attached_items[1]->m_parent_hud_item->NeedBlendAnm()));
 
     if (pActor->AnyMove() && need_blend)
     {
@@ -2232,7 +2216,6 @@ void player_hud::updateMovementLayerState()
             m_movement_layers[eRun]->Play();
     }
 }
-
 
 float player_hud::PlayBlendAnm(LPCSTR name, u8 part, float speed, float power, bool bLooped, bool no_restart, LPCSTR pivot_bone)
 {
@@ -2302,7 +2285,6 @@ float player_hud::SetBlendAnmTime(LPCSTR name, float time)
 
     return 0;
 }
-
 
 player_hud_motion_container* player_hud::get_hand_motions(LPCSTR section, IKinematicsAnimated* animatedHudItem)
 {
