@@ -243,6 +243,46 @@ bool attachable_hud_item::has_bone(const shared_str& bone_name)
     return (bone_id != BI_NONE);
 }
 
+struct SBodycamBarrelWristState
+{
+    Fvector wristRot{0.f, 0.f, 0.f};
+    Fvector wristArcOffset{0.f, 0.f, 0.f};
+    Fvector barrelTipRot{0.f, 0.f, 0.f};
+    Fvector barrelTipOffset{0.f, 0.f, 0.f};
+    Fmatrix itemBaseXForm{Fidentity};
+    float lateralEnergy = 0.f;
+    float zoomBlend = 0.f;
+    bool valid = false;
+    bool hasItemDelta = false;
+};
+
+extern SBodycamBarrelWristState g_bodycamBarrelWrist;
+
+static void BuildCameraSpacePivotXForm(const Fmatrix& camBasis, const Fvector& worldPivot, const Fvector& hpbRot, const Fvector& camShift, Fmatrix& outWorldXForm)
+{
+    Fmatrix camRot;
+    camRot.identity();
+    camRot.i.set(camBasis.i);
+    camRot.j.set(camBasis.j);
+    camRot.k.set(camBasis.k);
+
+    Fmatrix invCamRot;
+    invCamRot.invert(camRot);
+
+    Fmatrix localXForm;
+    localXForm.setHPB(hpbRot.x, hpbRot.y, hpbRot.z);
+    localXForm.translate_over(camShift);
+
+    Fmatrix toWorldPivot, fromWorldPivot;
+    toWorldPivot.translate(-worldPivot.x, -worldPivot.y, -worldPivot.z);
+    fromWorldPivot.translate(worldPivot.x, worldPivot.y, worldPivot.z);
+
+    outWorldXForm.mul_43(fromWorldPivot, camRot);
+    outWorldXForm.mulB_43(localXForm);
+    outWorldXForm.mulB_43(invCamRot);
+    outWorldXForm.mulB_43(toWorldPivot);
+}
+
 void attachable_hud_item::update(bool bForce)
 {
     if (!bForce && m_upd_firedeps_frame == Device.dwFrame)
@@ -258,6 +298,30 @@ void attachable_hud_item::update(bool bForce)
     m_attach_offset.translate_over(m_measures.m_item_attach[0]);
 
     m_parent->calc_transform(m_attach_place_idx, m_attach_offset, m_item_transform, m_item_attach_bone.c_str());
+
+    // Avanço proporcional da ponta do cano alinhado ao horizonte da câmera (sem inclinar na diagonal em canted sight)
+    // Registrando a matriz base para manter a mão frontal 100% travada no guarda-mão
+    if (g_freeaim_enabled && m_attach_place_idx == 0 && g_bodycamBarrelWrist.valid)
+    {
+        g_bodycamBarrelWrist.itemBaseXForm = m_item_transform;
+
+        const Fvector localGripPivot{0.f, -0.015f, -0.025f};
+        Fvector worldGripPivot;
+        m_item_transform.transform_tiny(worldGripPivot, localGripPivot);
+
+        Fmatrix camBasis;
+        camBasis.identity();
+        camBasis.k.normalize_safe(Device.vCameraDirection);
+        camBasis.j.normalize_safe(Device.vCameraTop);
+        Fvector::generate_orthonormal_basis_normalized(camBasis.k, camBasis.j, camBasis.i);
+
+        Fmatrix worldBarrelTipXForm;
+        BuildCameraSpacePivotXForm(camBasis, worldGripPivot, g_bodycamBarrelWrist.barrelTipRot, g_bodycamBarrelWrist.barrelTipOffset, worldBarrelTipXForm);
+
+        m_item_transform.mulA_43(worldBarrelTipXForm);
+        g_bodycamBarrelWrist.hasItemDelta = true;
+    }
+
     m_upd_firedeps_frame = Device.dwFrame;
 
     IKinematicsAnimated* ka = m_model->dcast_PKinematicsAnimated();
@@ -268,7 +332,6 @@ void attachable_hud_item::update(bool bForce)
         ka->dcast_PKinematics()->CalculateBones(TRUE);
     }
 }
-
 player_hud_motion* attachable_hud_item::find_motion(const shared_str& name) { return m_hand_motions.find_motion(name); }
 
 void attachable_hud_item::setup_firedeps(firedeps& fd)
@@ -1140,14 +1203,11 @@ void player_hud::update(const Fmatrix& cam_trans)
         const float zoomBlend = wpn ? std::clamp(wpn->GetZRotatingFactor(), 0.f, 1.f) : 0.f;
         const float hipWeight = (1.0f - zoomBlend) * (1.0f - zoomBlend);
 
-        // No ADS, X, Y e rotações precisam zerar para a mira ficar alinhada no centro,
-        // mas o Z pode continuar positivo para manter a arma afastada da câmera.
         const float hipZ = 0.072f;
-        const float adsZ = is3dss ? 0.015f : 0.055f; // ajuste 0.055f para mais longe/perto no ADS
+        const float adsZ = is3dss ? 0.015f : 0.055f;
         const float currentZ = hipZ + (adsZ - hipZ) * zoomBlend;
 
         const Fvector bodycamPos{-0.042f * hipWeight, -0.045f * hipWeight, currentZ};
-
         const Fvector bodycamRot{-1.8f * hipWeight, 2.2f * hipWeight, 3.5f * hipWeight};
 
         if (m_attached_items[0])
@@ -1212,7 +1272,6 @@ void player_hud::update(const Fmatrix& cam_trans)
         const bool isStrictOptic = wpn && (wpn->Is3dssEnabled() || wpn->UseScopeTexture());
         const float zoomBlend = wpn ? std::clamp(wpn->GetZRotatingFactor(), 0.f, 1.f) : 0.f;
 
-        // Braços absorvem 50% do movimento da câmera no hipfire e 60%-65% no ADS
         const float stabFactor = isStrictOptic ? (0.50f + 0.15f * zoomBlend) : (0.50f + 0.10f * zoomBlend);
 
         const Fvector& bobPos = pActor->m_vBodycamBobPos;
@@ -1248,7 +1307,6 @@ void player_hud::update(const Fmatrix& cam_trans)
         trans_2 = trans;
 
     {
-        // override hand offset for single hand animation
         if (script_anim_part == 2 || (script_anim_part && !m_attached_items[0] && !m_attached_items[1]))
         {
             m1pos = script_anim_offset[0];
@@ -1280,7 +1338,6 @@ void player_hud::update(const Fmatrix& cam_trans)
         }
     }
 
-    // override hand offset for single hand animation
     m1rot.mul(PI / 180.f);
     m_attach_offset.setHPB(m1rot.x, m1rot.y, m1rot.z);
     m_attach_offset.translate_over(m1pos);
@@ -1293,7 +1350,6 @@ void player_hud::update(const Fmatrix& cam_trans)
     {
         if (m_attached_items[0] && m_attached_items[0]->m_parent_hud_item->HudBobbingAllowed())
         {
-            // m_bobbing привазан к айтему только что б получить zoom factor. Зумится может только основной предмет в руках потому можно считать только по нему
             m_attached_items[0]->m_parent_hud_item->m_bobbing->Update(m_attach_offset, m_attach_offset_2);
         }
     }
@@ -1313,57 +1369,54 @@ void player_hud::update(const Fmatrix& cam_trans)
         m_model_2->dcast_PKinematics()->CalculateBones(TRUE);
     }
 
-    if (pActor && (_abs(pActor->m_fAimRollOffset) > 0.0001f || (_abs(pActor->m_fAimSwingActivity) > 0.001f && !fis_zero(g_freeaim_inertia))))
+    // Articulação do pulso girando JUNTO com o cano no referencial da câmera (sem inclinar na diagonal em canted sight)
+    const bool hasWristCurve = g_freeaim_enabled && g_bodycamBarrelWrist.valid;
+    if (pActor && (hasWristCurve || _abs(pActor->m_fAimRollOffset) > 0.0001f || (_abs(pActor->m_fAimSwingActivity) > 0.001f && !fis_zero(g_freeaim_inertia))))
     {
         CWeapon* wpn = m_attached_items[0] ? smart_cast<CWeapon*>(m_attached_items[0]->m_parent_hud_item) : nullptr;
         const bool isStrictOptic = wpn && (wpn->Is3dssEnabled() || wpn->UseScopeTexture());
         const float zoomBlend = wpn ? std::clamp(wpn->GetZRotatingFactor(), 0.f, 1.f) : 0.f;
-        const float inertiaWeight = isStrictOptic ? std::max(0.0f, 1.0f - zoomBlend * 2.5f) : (1.0f - 0.62f * zoomBlend);
-        if (inertiaWeight > 0.001f)
+        const float legacyInertiaWeight = isStrictOptic ? std::max(0.0f, 1.0f - zoomBlend * 2.5f) : (1.0f - 0.62f * zoomBlend);
+
+        Fvector gripPivot = m_attach_offset.c;
+        if (hasHands && m_model && !m_ancors.empty())
         {
-            const float rollOff = pActor->m_fAimRollOffset * inertiaWeight;
-            const float swing = pActor->m_fAimSwingActivity * g_freeaim_inertia;
-            const float absRoll = _abs(rollOff);
-
-            // Resolve live 3D shooting-hand / weapon-grip anchor position in m_transform space
-            Fvector gripPivot = m_attach_offset.c;
-            if (hasHands && m_model && !m_ancors.empty())
+            IKinematics* K = m_model->dcast_PKinematics();
+            u16 anchor = m_ancors[0];
+            if (m_attached_items[0] && m_attached_items[0]->m_item_attach_bone.size())
             {
-                IKinematics* K = m_model->dcast_PKinematics();
-                u16 anchor = m_ancors[0];
-                if (m_attached_items[0] && m_attached_items[0]->m_item_attach_bone.size())
-                {
-                    const u16 customAnchor = K->LL_BoneID(m_attached_items[0]->m_item_attach_bone);
-                    if (customAnchor != BI_NONE)
-                        anchor = customAnchor;
-                }
-                if (anchor != BI_NONE)
-                    gripPivot = K->LL_GetTransform(anchor).c;
+                const u16 customAnchor = K->LL_BoneID(m_attached_items[0]->m_item_attach_bone);
+                if (customAnchor != BI_NONE)
+                    anchor = customAnchor;
             }
-
-            // Damped wrist cant and subtle shoulder tuck around the shooting grip without bending barrel yaw/pitch off-target
-            const Fvector curlShift{-sinf(rollOff) * 0.012f * inertiaWeight, -absRoll * 0.009f * inertiaWeight, -(_abs(swing) * 0.014f + absRoll * 0.016f) * inertiaWeight};
-
-            Fmatrix toGrip, whipRot, fromGrip, gripWhip;
-            toGrip.translate(-gripPivot.x, -gripPivot.y, -gripPivot.z);
-            whipRot.setHPB(0.f, 0.f, rollOff);
-            fromGrip.translate(gripPivot.x + curlShift.x, gripPivot.y + curlShift.y, gripPivot.z + curlShift.z);
-
-            gripWhip.mul(fromGrip, whipRot);
-            gripWhip.mulB_43(toGrip);
-
-            const Fmatrix prevM1 = m_transform;
-            m_transform.mulB_43(gripWhip);
-
-            // Lock left support arm to the exact same world-space rigid transform when two-handing a weapon
-            if (!m_attached_items[1])
-            {
-                Fmatrix invPrevM1, worldWhip;
-                invPrevM1.invert(prevM1);
-                worldWhip.mul_43(m_transform, invPrevM1);
-                m_transform_2.mulA_43(worldWhip);
-            }
+            if (anchor != BI_NONE)
+                gripPivot = K->LL_GetTransform(anchor).c;
         }
+
+        // Pivô anatômico do pulso ligeiramente atrás da empunhadura, projetado no mundo
+        const Fvector wristPivot{gripPivot.x, gripPivot.y - 0.020f, gripPivot.z - 0.062f};
+        Fvector worldWristPivot;
+        m_transform.transform_tiny(worldWristPivot, wristPivot);
+
+        const float swing = pActor->m_fAimSwingActivity * g_freeaim_inertia;
+        Fvector wristNetAngle{0.f, 0.f, 0.f};
+        Fvector wristShift{0.f, 0.f, -(_abs(swing) * 0.008f) * legacyInertiaWeight};
+
+        if (hasWristCurve)
+        {
+            wristNetAngle.x = g_bodycamBarrelWrist.wristRot.x;
+            wristNetAngle.y = g_bodycamBarrelWrist.wristRot.y;
+            wristNetAngle.z = 0.0f;
+            wristShift.add(g_bodycamBarrelWrist.wristArcOffset);
+        }
+
+        Fmatrix worldGripWhip;
+        BuildCameraSpacePivotXForm(cam_trans, worldWristPivot, wristNetAngle, wristShift, worldGripWhip);
+
+        m_transform.mulA_43(worldGripWhip);
+
+        if (!m_attached_items[1])
+            m_transform_2.mulA_43(worldGripWhip);
     }
 
     for (script_layer* anm : m_script_layers)
@@ -1500,8 +1553,20 @@ void player_hud::update(const Fmatrix& cam_trans)
         }
     }
 
+    g_bodycamBarrelWrist.hasItemDelta = false;
     if (m_attached_items[0])
+    {
         m_attached_items[0]->update(true);
+
+        // Mantém a mão frontal 100% travada no guarda-mão acompanhando o avanço da ponta do cano
+        if (!m_attached_items[1] && g_bodycamBarrelWrist.hasItemDelta)
+        {
+            Fmatrix invItemBase, deltaBarrelWorld;
+            invItemBase.invert(g_bodycamBarrelWrist.itemBaseXForm);
+            deltaBarrelWorld.mul_43(m_attached_items[0]->m_item_transform, invItemBase);
+            m_transform_2.mulA_43(deltaBarrelWorld);
+        }
+    }
 
     if (m_attached_items[1])
         m_attached_items[1]->update(true);
@@ -1510,7 +1575,6 @@ void player_hud::update(const Fmatrix& cam_trans)
         update_script_item();
 
     {
-        // single hand offset smoothing + syncing back to other hand animation on end
         if (script_anim_part != static_cast<u8>(-1))
         {
             if (need_update_collision_local)
