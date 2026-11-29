@@ -247,13 +247,9 @@ struct SBodycamBarrelWristState
 {
     Fvector wristRot{0.f, 0.f, 0.f};
     Fvector wristArcOffset{0.f, 0.f, 0.f};
-    Fvector barrelTipRot{0.f, 0.f, 0.f};
-    Fvector barrelTipOffset{0.f, 0.f, 0.f};
-    Fmatrix itemBaseXForm{Fidentity};
     float lateralEnergy = 0.f;
     float zoomBlend = 0.f;
     bool valid = false;
-    bool hasItemDelta = false;
 };
 
 extern SBodycamBarrelWristState g_bodycamBarrelWrist;
@@ -283,6 +279,28 @@ static void BuildCameraSpacePivotXForm(const Fmatrix& camBasis, const Fvector& w
     outWorldXForm.mulB_43(toWorldPivot);
 }
 
+static void ApplyCameraRotationToModelBone(CBoneInstance* B, const Fmatrix& armWorldXForm, const Fvector& rotShare, const Fvector& shiftShare)
+{
+    Fvector worldPivot;
+    armWorldXForm.transform_tiny(worldPivot, B->mTransform.c);
+
+    Fmatrix camBasis;
+    camBasis.identity();
+    camBasis.k.normalize_safe(Device.vCameraDirection);
+    camBasis.j.normalize_safe(Device.vCameraTop);
+    Fvector::generate_orthonormal_basis_normalized(camBasis.k, camBasis.j, camBasis.i);
+
+    Fmatrix worldDelta;
+    BuildCameraSpacePivotXForm(camBasis, worldPivot, rotShare, shiftShare, worldDelta);
+
+    Fmatrix invArm, modelDelta;
+    invArm.invert(armWorldXForm);
+    modelDelta.mul_43(invArm, worldDelta);
+    modelDelta.mulB_43(armWorldXForm);
+
+    B->mTransform.mulA_43(modelDelta);
+}
+
 void attachable_hud_item::update(bool bForce)
 {
     if (!bForce && m_upd_firedeps_frame == Device.dwFrame)
@@ -298,29 +316,6 @@ void attachable_hud_item::update(bool bForce)
     m_attach_offset.translate_over(m_measures.m_item_attach[0]);
 
     m_parent->calc_transform(m_attach_place_idx, m_attach_offset, m_item_transform, m_item_attach_bone.c_str());
-
-    // Avanço proporcional da ponta do cano alinhado ao horizonte da câmera
-    // Registrando a matriz base para manter a mão frontal 100% travada no guarda-mão
-    if (g_freeaim_enabled && m_attach_place_idx == 0 && g_bodycamBarrelWrist.valid && m_parent->script_anim_part == static_cast<u8>(-1))
-    {
-        g_bodycamBarrelWrist.itemBaseXForm = m_item_transform;
-
-        const Fvector localGripPivot{0.f, -0.015f, -0.025f};
-        Fvector worldGripPivot;
-        m_item_transform.transform_tiny(worldGripPivot, localGripPivot);
-
-        Fmatrix camBasis;
-        camBasis.identity();
-        camBasis.k.normalize_safe(Device.vCameraDirection);
-        camBasis.j.normalize_safe(Device.vCameraTop);
-        Fvector::generate_orthonormal_basis_normalized(camBasis.k, camBasis.j, camBasis.i);
-
-        Fmatrix worldBarrelTipXForm;
-        BuildCameraSpacePivotXForm(camBasis, worldGripPivot, g_bodycamBarrelWrist.barrelTipRot, g_bodycamBarrelWrist.barrelTipOffset, worldBarrelTipXForm);
-
-        m_item_transform.mulA_43(worldBarrelTipXForm);
-        g_bodycamBarrelWrist.hasItemDelta = true;
-    }
 
     m_upd_firedeps_frame = Device.dwFrame;
 
@@ -880,93 +875,6 @@ player_hud::~player_hud()
     delete_data(m_movement_layers);
 }
 
-void player_hud::load(const shared_str& player_hud_sect, bool force)
-{
-    if (!force && player_hud_sect == m_sect_name)
-        return;
-
-    if (script_override_arms)
-        return;
-
-    const bool b_reload = m_model != nullptr || m_model_2 != nullptr;
-    if (m_model)
-    {
-        IRenderVisual* v = m_model->dcast_RenderVisual();
-        ::Render->model_Delete(v);
-        m_model = nullptr;
-    }
-    if (m_model_2)
-    {
-        IRenderVisual* v = m_model_2->dcast_RenderVisual();
-        ::Render->model_Delete(v);
-        m_model_2 = nullptr;
-    }
-
-    if (!pSettings->line_exist(player_hud_sect, "visual"))
-        return;
-
-    m_sect_name = player_hud_sect;
-    const char* model_name = pSettings->r_string(player_hud_sect, "visual");
-
-    ::Render->shader_option_hud_loading(true);
-    m_model = smart_cast<IKinematicsAnimated*>(::Render->model_Create(model_name));
-    const char* model_name_2 = READ_IF_EXISTS(pSettings, r_string, player_hud_sect, "visual_2", model_name);
-    m_model_2 = smart_cast<IKinematicsAnimated*>(::Render->model_Create(model_name_2));
-    ::Render->shader_option_hud_loading(false);
-
-    u16 l_arm = m_model->dcast_PKinematics()->LL_BoneID("l_clavicle");
-    ASSERT_FMT(l_arm != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "l_clavicle", m_sect_name.c_str(), model_name);
-    u16 r_arm = m_model_2->dcast_PKinematics()->LL_BoneID("r_clavicle");
-    ASSERT_FMT(r_arm != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "r_clavicle", m_sect_name.c_str(), model_name_2);
-
-    u16 r_finger0 = m_model->dcast_PKinematics()->LL_BoneID("r_finger0");
-    ASSERT_FMT(r_finger0 != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "r_finger0", m_sect_name.c_str(), model_name);
-    u16 r_finger01 = m_model->dcast_PKinematics()->LL_BoneID("r_finger01");
-    ASSERT_FMT(r_finger01 != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "r_finger01", m_sect_name.c_str(), model_name);
-    u16 r_finger02 = m_model->dcast_PKinematics()->LL_BoneID("r_finger02");
-    ASSERT_FMT(r_finger02 != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "r_finger02", m_sect_name.c_str(), model_name);
-
-    m_model->dcast_PKinematics()->LL_GetBoneInstance(r_finger0).set_callback(bctCustom, Thumb0Callback, this);
-    m_model->dcast_PKinematics()->LL_GetBoneInstance(r_finger01).set_callback(bctCustom, Thumb01Callback, this);
-    m_model->dcast_PKinematics()->LL_GetBoneInstance(r_finger02).set_callback(bctCustom, Thumb02Callback, this);
-
-    // hides the unused arm meshes
-    m_model->dcast_PKinematics()->LL_SetBoneVisible(l_arm, FALSE, TRUE);
-    m_model_2->dcast_PKinematics()->LL_SetBoneVisible(r_arm, FALSE, TRUE);
-
-    m_ancors.clear();
-    for (const auto& [key, _bone] : pSettings->r_section(player_hud_sect).Data)
-    {
-        if (strstr(key.c_str(), "ancor_") == key.c_str())
-        {
-            m_ancors.push_back(m_model->dcast_PKinematics()->LL_BoneID(_bone));
-        }
-    }
-
-    //	Msg("hands visual changed to[%s] [%s] [%s]", model_name.c_str(), b_reload?"R":"", m_attached_items[0]?"Y":"");
-
-    if (!b_reload)
-    {
-        m_model->PlayCycle("hand_idle_doun");
-        m_model_2->PlayCycle("hand_idle_doun");
-    }
-    else
-    {
-        if (m_attached_items[1])
-            m_attached_items[1]->m_parent_hud_item->on_a_hud_attach();
-
-        if (m_attached_items[0])
-            m_attached_items[0]->m_parent_hud_item->on_a_hud_attach();
-    }
-    m_model->dcast_PKinematics()->CalculateBones_Invalidate();
-    m_model->dcast_PKinematics()->CalculateBones(TRUE);
-    m_model_2->dcast_PKinematics()->CalculateBones_Invalidate();
-    m_model_2->dcast_PKinematics()->CalculateBones(TRUE);
-
-    m_model->dcast_RenderVisual()->MarkAsHot(true);
-    m_model_2->dcast_RenderVisual()->MarkAsHot(true);
-}
-
 bool player_hud::render_item_ui_query()
 {
     bool res = false;
@@ -1069,6 +977,91 @@ u32 player_hud::motion_length(const motion_params& P, const motion_descr& M, con
     return 0;
 }
 
+void player_hud::load(const shared_str& player_hud_sect, bool force)
+{
+    if (!force && player_hud_sect == m_sect_name)
+        return;
+
+    if (script_override_arms)
+        return;
+
+    const bool b_reload = m_model != nullptr || m_model_2 != nullptr;
+    if (m_model)
+    {
+        IRenderVisual* v = m_model->dcast_RenderVisual();
+        ::Render->model_Delete(v);
+        m_model = nullptr;
+    }
+    if (m_model_2)
+    {
+        IRenderVisual* v = m_model_2->dcast_RenderVisual();
+        ::Render->model_Delete(v);
+        m_model_2 = nullptr;
+    }
+
+    if (!pSettings->line_exist(player_hud_sect, "visual"))
+        return;
+
+    m_sect_name = player_hud_sect;
+    const char* model_name = pSettings->r_string(player_hud_sect, "visual");
+
+    ::Render->shader_option_hud_loading(true);
+    m_model = smart_cast<IKinematicsAnimated*>(::Render->model_Create(model_name));
+    const char* model_name_2 = READ_IF_EXISTS(pSettings, r_string, player_hud_sect, "visual_2", model_name);
+    m_model_2 = smart_cast<IKinematicsAnimated*>(::Render->model_Create(model_name_2));
+    ::Render->shader_option_hud_loading(false);
+
+    u16 l_arm = m_model->dcast_PKinematics()->LL_BoneID("l_clavicle");
+    ASSERT_FMT(l_arm != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "l_clavicle", m_sect_name.c_str(), model_name);
+    u16 r_arm = m_model_2->dcast_PKinematics()->LL_BoneID("r_clavicle");
+    ASSERT_FMT(r_arm != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "r_clavicle", m_sect_name.c_str(), model_name_2);
+
+    u16 r_finger0 = m_model->dcast_PKinematics()->LL_BoneID("r_finger0");
+    ASSERT_FMT(r_finger0 != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "r_finger0", m_sect_name.c_str(), model_name);
+    u16 r_finger01 = m_model->dcast_PKinematics()->LL_BoneID("r_finger01");
+    ASSERT_FMT(r_finger01 != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "r_finger01", m_sect_name.c_str(), model_name);
+    u16 r_finger02 = m_model->dcast_PKinematics()->LL_BoneID("r_finger02");
+    ASSERT_FMT(r_finger02 != BI_NONE, "[%s]: bone [%s] not found in sect [%s] visual [%s]", __FUNCTION__, "r_finger02", m_sect_name.c_str(), model_name);
+
+    m_model->dcast_PKinematics()->LL_GetBoneInstance(r_finger0).set_callback(bctCustom, Thumb0Callback, this);
+    m_model->dcast_PKinematics()->LL_GetBoneInstance(r_finger01).set_callback(bctCustom, Thumb01Callback, this);
+    m_model->dcast_PKinematics()->LL_GetBoneInstance(r_finger02).set_callback(bctCustom, Thumb02Callback, this);
+
+    // hides the unused arm meshes
+    m_model->dcast_PKinematics()->LL_SetBoneVisible(l_arm, FALSE, TRUE);
+    m_model_2->dcast_PKinematics()->LL_SetBoneVisible(r_arm, FALSE, TRUE);
+
+    m_ancors.clear();
+    for (const auto& [key, _bone] : pSettings->r_section(player_hud_sect).Data)
+    {
+        if (strstr(key.c_str(), "ancor_") == key.c_str())
+        {
+            m_ancors.push_back(m_model->dcast_PKinematics()->LL_BoneID(_bone));
+        }
+    }
+
+    if (!b_reload)
+    {
+        m_model->PlayCycle("hand_idle_doun");
+        m_model_2->PlayCycle("hand_idle_doun");
+    }
+    else
+    {
+        if (m_attached_items[1])
+            m_attached_items[1]->m_parent_hud_item->on_a_hud_attach();
+
+        if (m_attached_items[0])
+            m_attached_items[0]->m_parent_hud_item->on_a_hud_attach();
+    }
+    m_model->dcast_PKinematics()->CalculateBones_Invalidate();
+    m_model->dcast_PKinematics()->CalculateBones(TRUE);
+    m_model_2->dcast_PKinematics()->CalculateBones_Invalidate();
+    m_model_2->dcast_PKinematics()->CalculateBones(TRUE);
+
+    m_model->dcast_RenderVisual()->MarkAsHot(true);
+    m_model_2->dcast_RenderVisual()->MarkAsHot(true);
+}
+
 void player_hud::update(const Fmatrix& cam_trans)
 {
     static bool need_update_collision{};
@@ -1152,22 +1145,23 @@ void player_hud::update(const Fmatrix& cam_trans)
                 const float swingActivity = std::clamp(_abs(pActor->m_fAimSwingActivity) * 1.4f, 0.f, 1.f);
                 const float swingRelease = std::max(lateralEnergy, swingActivity);
 
-                auto updateFreeAimAxis = [&](float target, float& pos, float& vel) {
-                    const float err = target - pos;
-                    const float absTgt = _abs(target);
-                    const float absPos = _abs(pos);
+                auto updateFreeAimRadial = [&](float tgtX, float tgtY, float& posX, float& posY, float& velX, float& velY) {
+                    const float tgtMag = _sqrt(tgtX * tgtX + tgtY * tgtY);
+                    const float posMag = _sqrt(posX * posX + posY * posY);
+                    const float radialOutVel = (posMag > 0.0001f) ? ((posX * velX + posY * velY) / posMag) : 0.f;
+                    const float errOut = (posMag > 0.0001f) ? (((tgtX - posX) * posX + (tgtY - posY) * posY) / posMag) : tgtMag;
 
-                    const bool pastTarget = (absPos > absTgt + 0.0005f) && (((pos - target) * vel) > 0.f);
-                    const bool isSettling = (absTgt < absPos * 0.92f) || pastTarget;
-                    const bool isOvershooting = isSettling && (((pos - target) * vel) > 0.f);
+                    const bool pastTarget = (posMag > tgtMag + 0.0005f) && (radialOutVel > 0.f) && (errOut < 0.f);
+                    const bool isSettling = (tgtMag < posMag * 0.92f) || pastTarget;
+                    const bool isOvershooting = isSettling && (radialOutVel > 0.f);
 
                     float omega = baseOmega;
                     float zeta = 0.74f + 0.16f * zoomBlend;
 
                     if (isOvershooting)
                     {
-                        omega = 8.2f + 7.2f * zoomBlend;
-                        zeta = (0.50f - 0.14f * swingRelease) + 0.30f * zoomBlend;
+                        omega = 8.0f + 7.2f * zoomBlend;
+                        zeta = (0.48f - 0.16f * swingRelease) + 0.30f * zoomBlend;
                     }
                     else if (isSettling)
                     {
@@ -1178,19 +1172,22 @@ void player_hud::update(const Fmatrix& cam_trans)
                     const float k = omega * omega;
                     const float c = 2.0f * zeta * omega;
 
-                    const float accel = err * k - vel * c;
-                    vel += accel * dt;
-                    pos += vel * dt;
+                    velX += ((tgtX - posX) * k - velX * c) * dt;
+                    velY += ((tgtY - posY) * k - velY * c) * dt;
+                    posX += velX * dt;
+                    posY += velY * dt;
 
-                    if (absTgt < 0.0001f && _abs(pos) < 0.0001f && _abs(vel) < 0.001f)
+                    const float velMag = _sqrt(velX * velX + velY * velY);
+                    if (tgtMag < 0.0001f && _sqrt(posX * posX + posY * posY) < 0.0001f && velMag < 0.001f)
                     {
-                        pos = 0.f;
-                        vel = 0.f;
+                        posX = 0.f;
+                        posY = 0.f;
+                        velX = 0.f;
+                        velY = 0.f;
                     }
                 };
 
-                updateFreeAimAxis(targetYawOff, s_visYawOff, s_visYawVel);
-                updateFreeAimAxis(targetPitchOff, s_visPitchOff, s_visPitchVel);
+                updateFreeAimRadial(targetYawOff, targetPitchOff, s_visYawOff, s_visPitchOff, s_visYawVel, s_visPitchVel);
             }
         }
     }
@@ -1379,6 +1376,45 @@ void player_hud::update(const Fmatrix& cam_trans)
     m_transform.mul(trans, m_attach_offset);
     m_transform_2.mul(trans_2, m_attach_offset_2);
 
+    // Acoplamento rígido em torno do pivô do pulso: aplica a mesma transformação nos dois braços
+    // para manter a mão esquerda 100% travada no guarda-mão e zero distorção na manga
+    const bool allowBodycamWrist = (script_anim_part == static_cast<u8>(-1));
+    const bool hasWristCurve = g_freeaim_enabled && allowBodycamWrist && g_bodycamBarrelWrist.valid;
+    const bool hasLegacySwing = pActor && allowBodycamWrist && _abs(pActor->m_fAimSwingActivity) > 0.001f && !fis_zero(g_freeaim_inertia);
+
+    if (pActor && (hasWristCurve || hasLegacySwing))
+    {
+        CWeapon* wpn = m_attached_items[0] ? smart_cast<CWeapon*>(m_attached_items[0]->m_parent_hud_item) : nullptr;
+        const bool isStrictOptic = wpn && (wpn->Is3dssEnabled() || wpn->UseScopeTexture());
+        const float zoomBlend = wpn ? std::clamp(wpn->GetZRotatingFactor(), 0.f, 1.f) : 0.f;
+        const float legacyInertiaWeight = isStrictOptic ? std::max(0.0f, 1.0f - zoomBlend * 2.5f) : (1.0f - 0.62f * zoomBlend);
+
+        const float swing = pActor->m_fAimSwingActivity * g_freeaim_inertia;
+        Fvector wristNetAngle{0.f, 0.f, 0.f};
+        Fvector wristShift{0.f, 0.f, -(_abs(swing) * 0.006f) * legacyInertiaWeight};
+
+        if (hasWristCurve)
+        {
+            wristNetAngle.set(g_bodycamBarrelWrist.wristRot.x, g_bodycamBarrelWrist.wristRot.y, g_bodycamBarrelWrist.wristRot.z);
+            wristShift.add(g_bodycamBarrelWrist.wristArcOffset);
+        }
+
+        Fvector gripPivot = m_attach_offset.c;
+        if (m_model && !m_ancors.empty() && m_ancors[0] != BI_NONE)
+            gripPivot = m_model->dcast_PKinematics()->LL_GetTransform(m_ancors[0]).c;
+
+        const Fvector wristPivot{gripPivot.x, gripPivot.y - 0.020f, gripPivot.z - 0.062f};
+        Fvector worldWristPivot;
+        m_transform.transform_tiny(worldWristPivot, wristPivot);
+
+        Fmatrix worldWristXForm;
+        BuildCameraSpacePivotXForm(cam_trans, worldWristPivot, wristNetAngle, wristShift, worldWristXForm);
+
+        m_transform.mulA_43(worldWristXForm);
+        if (!m_attached_items[1])
+            m_transform_2.mulA_43(worldWristXForm);
+    }
+
     bool hasHands = (m_attached_items[0] && m_attached_items[0]->m_has_separated_hands) || (m_attached_items[1] && m_attached_items[1]->m_has_separated_hands);
     if (hasHands || script_anim_item_model)
     {
@@ -1389,57 +1425,6 @@ void player_hud::update(const Fmatrix& cam_trans)
         m_model_2->UpdateTracks();
         m_model_2->dcast_PKinematics()->CalculateBones_Invalidate();
         m_model_2->dcast_PKinematics()->CalculateBones(TRUE);
-    }
-
-    // Articulação do pulso girando JUNTO com o cano no referencial da câmera (com cant anatômico sutil do pulso)
-    const bool allowBodycamWrist = (script_anim_part == static_cast<u8>(-1));
-    const bool hasWristCurve = g_freeaim_enabled && allowBodycamWrist && g_bodycamBarrelWrist.valid;
-    if (pActor && (hasWristCurve || (allowBodycamWrist && _abs(pActor->m_fAimSwingActivity) > 0.001f && !fis_zero(g_freeaim_inertia))))
-    {
-        CWeapon* wpn = m_attached_items[0] ? smart_cast<CWeapon*>(m_attached_items[0]->m_parent_hud_item) : nullptr;
-        const bool isStrictOptic = wpn && (wpn->Is3dssEnabled() || wpn->UseScopeTexture());
-        const float zoomBlend = wpn ? std::clamp(wpn->GetZRotatingFactor(), 0.f, 1.f) : 0.f;
-        const float legacyInertiaWeight = isStrictOptic ? std::max(0.0f, 1.0f - zoomBlend * 2.5f) : (1.0f - 0.62f * zoomBlend);
-
-        Fvector gripPivot = m_attach_offset.c;
-        if (hasHands && m_model && !m_ancors.empty())
-        {
-            IKinematics* K = m_model->dcast_PKinematics();
-            u16 anchor = m_ancors[0];
-            if (m_attached_items[0] && m_attached_items[0]->m_item_attach_bone.size())
-            {
-                const u16 customAnchor = K->LL_BoneID(m_attached_items[0]->m_item_attach_bone);
-                if (customAnchor != BI_NONE)
-                    anchor = customAnchor;
-            }
-            if (anchor != BI_NONE)
-                gripPivot = K->LL_GetTransform(anchor).c;
-        }
-
-        // Pivô anatômico do pulso ligeiramente atrás da empunhadura, projetado no mundo
-        const Fvector wristPivot{gripPivot.x, gripPivot.y - 0.020f, gripPivot.z - 0.062f};
-        Fvector worldWristPivot;
-        m_transform.transform_tiny(worldWristPivot, wristPivot);
-
-        const float swing = pActor->m_fAimSwingActivity * g_freeaim_inertia;
-        Fvector wristNetAngle{0.f, 0.f, 0.f};
-        Fvector wristShift{0.f, 0.f, -(_abs(swing) * 0.008f) * legacyInertiaWeight};
-
-        if (hasWristCurve)
-        {
-            wristNetAngle.x = g_bodycamBarrelWrist.wristRot.x;
-            wristNetAngle.y = g_bodycamBarrelWrist.wristRot.y;
-            wristNetAngle.z = g_bodycamBarrelWrist.wristRot.z;
-            wristShift.add(g_bodycamBarrelWrist.wristArcOffset);
-        }
-
-        Fmatrix worldGripWhip;
-        BuildCameraSpacePivotXForm(cam_trans, worldWristPivot, wristNetAngle, wristShift, worldGripWhip);
-
-        m_transform.mulA_43(worldGripWhip);
-
-        if (!m_attached_items[1])
-            m_transform_2.mulA_43(worldGripWhip);
     }
 
     for (script_layer* anm : m_script_layers)
@@ -1576,20 +1561,8 @@ void player_hud::update(const Fmatrix& cam_trans)
         }
     }
 
-    g_bodycamBarrelWrist.hasItemDelta = false;
     if (m_attached_items[0])
-    {
         m_attached_items[0]->update(true);
-
-        // Mantém a mão frontal 100% travada no guarda-mão acompanhando o avanço da ponta do cano
-        if (!m_attached_items[1] && g_bodycamBarrelWrist.hasItemDelta)
-        {
-            Fmatrix invItemBase, deltaBarrelWorld;
-            invItemBase.invert(g_bodycamBarrelWrist.itemBaseXForm);
-            deltaBarrelWorld.mul_43(m_attached_items[0]->m_item_transform, invItemBase);
-            m_transform_2.mulA_43(deltaBarrelWorld);
-        }
-    }
 
     if (m_attached_items[1])
         m_attached_items[1]->update(true);

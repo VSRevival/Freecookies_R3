@@ -938,13 +938,9 @@ struct SBodycamBarrelWristState
 {
     Fvector wristRot{0.f, 0.f, 0.f};
     Fvector wristArcOffset{0.f, 0.f, 0.f};
-    Fvector barrelTipRot{0.f, 0.f, 0.f};
-    Fvector barrelTipOffset{0.f, 0.f, 0.f};
-    Fmatrix itemBaseXForm{Fidentity};
     float lateralEnergy = 0.f;
     float zoomBlend = 0.f;
     bool valid = false;
-    bool hasItemDelta = false;
 };
 
 SBodycamBarrelWristState g_bodycamBarrelWrist{};
@@ -955,7 +951,6 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
     if ((!g_freeaim_enabled && !HudInertionEnabled()) || !HudInertionAllowed())
     {
         g_bodycamBarrelWrist.valid = false;
-        g_bodycamBarrelWrist.hasItemDelta = false;
         return;
     }
 
@@ -967,6 +962,29 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
 
     if (g_freeaim_enabled)
     {
+        auto HashGrad1D = [](int i, u32 seed) -> float {
+            u32 n = static_cast<u32>(i) * 1597334677u ^ (seed * 3812015801u);
+            n = (n << 13) ^ n;
+            const u32 m = n * (n * n * 15731u + 789221u) + 1376312589u;
+            return 1.0f - static_cast<float>(m & 0x7fffffffu) / 1073741824.0f;
+        };
+
+        auto ValueNoise1D = [&](float x, u32 seed) -> float {
+            const int xi = iFloor(x);
+            const float xf = x - static_cast<float>(xi);
+            const float u = xf * xf * xf * (xf * (xf * 6.0f - 15.0f) + 10.0f);
+            const float a = HashGrad1D(xi, seed);
+            const float b = HashGrad1D(xi + 1, seed);
+            return a + (b - a) * u;
+        };
+
+        auto FbmNoise1D = [&](float t, u32 seed) -> float {
+            const float o1 = ValueNoise1D(t, seed) * 0.62f;
+            const float o2 = ValueNoise1D(t * 2.371f + 17.3f, seed + 101u) * 0.26f;
+            const float o3 = ValueNoise1D(t * 5.813f + 41.7f, seed + 211u) * 0.12f;
+            return o1 + o2 + o3;
+        };
+
         struct AsymSpring3D
         {
             Fvector pos{0.f, 0.f, 0.f};
@@ -985,7 +1003,56 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
                 const float subDt = dt / static_cast<float>(steps);
                 const float energyRelease = std::clamp(swingEnergy, 0.f, 1.f);
 
-                auto SolveAxis = [&](float& p, float& v, float tgt) {
+                auto SolveRadialXY = [&](float& px, float& py, float& vx, float& vy, float tx, float ty) {
+                    const float tgtMag = _sqrt(tx * tx + ty * ty);
+                    const float posMag = _sqrt(px * px + py * py);
+                    const float dotTP = tx * px + ty * py;
+                    const float radialOutVel = (posMag > 0.0001f) ? ((px * vx + py * vy) / posMag) : 0.f;
+                    const float errOut = (posMag > 0.0001f) ? (((tx - px) * px + (ty - py) * py) / posMag) : tgtMag;
+
+                    const bool isReversing = (tgtMag > 0.003f) && (posMag > 0.003f) && (dotTP < -0.15f * tgtMag * posMag);
+                    const bool pastTarget = (posMag > tgtMag + 0.001f) && (radialOutVel > 0.f) && (errOut < 0.f);
+                    const bool isSettling = !isReversing && ((tgtMag < posMag * 0.92f) || pastTarget);
+                    const bool isOvershooting = isSettling && (radialOutVel > 0.f);
+
+                    float omega = omegaAccel;
+                    float zeta = zetaAccel;
+
+                    if (isReversing)
+                    {
+                        omega = omegaReverse;
+                        zeta = zetaReverse;
+                    }
+                    else if (isOvershooting)
+                    {
+                        omega = omegaOvershoot;
+                        zeta = std::max(0.26f, zetaOvershoot - energyRelease * 0.16f);
+                    }
+                    else if (isSettling)
+                    {
+                        omega = omegaReturn;
+                        zeta = std::max(0.76f, zetaReturn);
+                    }
+
+                    const float k = omega * omega;
+                    const float c = 2.0f * zeta * omega;
+
+                    vx += (((tx - px) * k) - (vx * c)) * subDt;
+                    vy += (((ty - py) * k) - (vy * c)) * subDt;
+                    px += vx * subDt;
+                    py += vy * subDt;
+
+                    const float velMag = _sqrt(vx * vx + vy * vy);
+                    if (tgtMag < 0.0001f && _sqrt(px * px + py * py) < 0.00004f && velMag < 0.0004f)
+                    {
+                        px = 0.f;
+                        py = 0.f;
+                        vx = 0.f;
+                        vy = 0.f;
+                    }
+                };
+
+                auto SolveAxisZ = [&](float& p, float& v, float tgt) {
                     const float err = tgt - p;
                     const float absTgt = _abs(tgt);
                     const float absPos = _abs(p);
@@ -1005,13 +1072,11 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
                     }
                     else if (isOvershooting)
                     {
-                        // Momento angular carrega a massa além do ponto de parada (overshoot pesado)
                         omega = omegaOvershoot;
                         zeta = std::max(0.28f, zetaOvershoot - energyRelease * 0.14f);
                     }
                     else if (isSettling)
                     {
-                        // Retorno criticamente amortecido: acomoda sem rebote elástico
                         omega = omegaReturn;
                         zeta = std::max(0.76f, zetaReturn);
                     }
@@ -1019,8 +1084,7 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
                     const float k = omega * omega;
                     const float c = 2.0f * zeta * omega;
 
-                    const float accel = (err * k) - (v * c);
-                    v += accel * subDt;
+                    v += ((err * k) - (v * c)) * subDt;
                     p += v * subDt;
 
                     if (absTgt < 0.0001f && _abs(p) < 0.00004f && _abs(v) < 0.0004f)
@@ -1032,10 +1096,27 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
 
                 for (int step = 0; step < steps; ++step)
                 {
-                    SolveAxis(pos.x, vel.x, target.x);
-                    SolveAxis(pos.y, vel.y, target.y);
-                    SolveAxis(pos.z, vel.z, target.z);
+                    SolveRadialXY(pos.x, pos.y, vel.x, vel.y, target.x, target.y);
+                    SolveAxisZ(pos.z, vel.z, target.z);
                 }
+            }
+        };
+
+        auto ClampEllipticalXY = [](float& x, float& y, float maxX, float maxY) {
+            if (maxX <= EPS || maxY <= EPS)
+            {
+                x = 0.f;
+                y = 0.f;
+                return;
+            }
+            const float nx = x / maxX;
+            const float ny = y / maxY;
+            const float norm = _sqrt(nx * nx + ny * ny);
+            if (norm > 1.0f)
+            {
+                const float inv = 1.0f / norm;
+                x *= inv;
+                y *= inv;
             }
         };
 
@@ -1044,7 +1125,8 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
             bool initialized = false;
             u16 itemId = u16(-1);
             float timeAccum = 0.f;
-            float holdEnergy = 0.f;
+            float noisePhase = 0.f;
+            float exertionEnergy = 0.f;
             float flickEnergy = 0.f;
             float reversalEnergy = 0.f;
             float strafeVel = 0.f;
@@ -1058,14 +1140,15 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
             float smoothPitchVel = 0.f;
 
             AsymSpring3D armSpring;
-            AsymSpring3D wristBarrelSpring;
+            AsymSpring3D wristSpring;
 
             void Reset(const Fvector& camDir, u16 id)
             {
                 initialized = true;
                 itemId = id;
                 timeAccum = 0.f;
-                holdEnergy = 0.f;
+                noisePhase = static_cast<float>(id % 97) * 3.17f;
+                exertionEnergy = 0.f;
                 flickEnergy = 0.f;
                 reversalEnergy = 0.f;
                 strafeVel = 0.f;
@@ -1078,7 +1161,7 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
                 smoothYawVel = 0.f;
                 smoothPitchVel = 0.f;
                 armSpring.Reset();
-                wristBarrelSpring.Reset();
+                wristSpring.Reset();
             }
         };
 
@@ -1100,18 +1183,20 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
             phys.Reset(curDir, currentId);
 
         phys.timeAccum += simDt;
+        phys.noisePhase += simDt;
 
-        // 1. Velocidade e aceleração angular da câmera (yawVel > 0 = direita, pitchVel > 0 = cima)
+        // 1. Velocidade angular da câmera
         Fvector diffDir;
         diffDir.sub(curDir, phys.prevCamDir);
         phys.prevCamDir = curDir;
 
         float yawVel = diffDir.dotproduct(trans.i) / simDt;
         float pitchVel = diffDir.dotproduct(trans.j) / simDt;
-        clamp(yawVel, -14.f, 14.f);
-        clamp(pitchVel, -14.f, 14.f);
+        clamp(yawVel, -32.f, 32.f);
+        clamp(pitchVel, -32.f, 32.f);
 
         float targetStrafeVel = 0.f;
+        bool isSprinting = false;
         if (const CActor* pActor = smart_cast<const CActor*>(object().H_Parent()))
         {
             const u32 mstate = pActor->MovingState();
@@ -1120,7 +1205,10 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
             if (mstate & mcRStrafe)
                 targetStrafeVel += 1.0f;
             if (mstate & mcSprint)
+            {
                 targetStrafeVel *= 0.35f;
+                isSprinting = true;
+            }
         }
 
         const float prevStrafeVel = phys.strafeVel;
@@ -1133,16 +1221,17 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
         phys.strafeAccel += (std::clamp(rawStrafeAccel, -12.f, 12.f) - phys.strafeAccel) * std::clamp(1.0f - expf(-18.0f * simDt), 0.f, 1.f);
 
         const float turnActivity = _sqrt(yawVel * yawVel + pitchVel * pitchVel);
-        const float nlGain = 1.0f + 0.14f * std::min(turnActivity, 10.f);
+        const float baseGain = 1.0f + 0.14f * std::min(turnActivity, 10.f);
+        const float flickExcess = std::clamp((turnActivity - 3.5f) / 11.5f, 0.f, 1.5f);
+        const float nlGain = baseGain + (flickExcess * flickExcess * 0.85f);
         const float nlYawVel = yawVel * nlGain;
         const float nlPitchVel = pitchVel * nlGain;
 
         float yawAccel = (yawVel - phys.prevYawVel) / simDt;
         float pitchAccel = (pitchVel - phys.prevPitchVel) / simDt;
-        clamp(yawAccel, -150.f, 150.f);
-        clamp(pitchAccel, -150.f, 150.f);
+        clamp(yawAccel, -220.f, 220.f);
+        clamp(pitchAccel, -220.f, 220.f);
 
-        // Detecção de reversão brusca de direção para resposta orgânica de chicote/contra-giro
         const float velTrackAlpha = std::clamp(1.0f - expf(-8.5f * simDt), 0.f, 1.f);
         const float oppDot = -(nlYawVel * phys.smoothYawVel + nlPitchVel * phys.smoothPitchVel);
         if (oppDot > 0.25f)
@@ -1157,135 +1246,159 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
         phys.prevYawVel = yawVel;
         phys.prevPitchVel = pitchVel;
 
-        // Acumulador de avanço direcional do pulso com decaimento mais solto para maior liberdade
-        const float leadDecay = expf(-(4.4f + 2.4f * phys.reversalEnergy) * simDt);
-        phys.aimLeadYaw = std::clamp(phys.aimLeadYaw * leadDecay + nlYawVel * simDt * 0.78f, -0.52f, 0.52f);
-        phys.aimLeadPitch = std::clamp(phys.aimLeadPitch * leadDecay + nlPitchVel * simDt * 0.78f, -0.44f, 0.44f);
+        const float exertionInput = (isSprinting ? 0.55f : 0.f) + _abs(phys.strafeVel) * 0.22f + std::min(turnActivity, 6.f) * 0.08f;
+        phys.exertionEnergy = std::clamp(phys.exertionEnergy * expf(-0.45f * simDt) + exertionInput * simDt, 0.f, 1.f);
 
-        phys.holdEnergy = phys.holdEnergy * (1.0f - 2.2f * simDt) + (turnActivity + _abs(phys.strafeVel) * 0.65f) * 0.38f * simDt;
-        clamp(phys.holdEnergy, 0.f, 1.f);
-
-        // Energia de balanço acumula já em varreduras médias (não apenas flicks extremos)
-        const float swingInput = std::max(0.f, turnActivity - 0.55f);
-        const float flickAttack = std::clamp(1.0f - expf(-15.0f * simDt), 0.f, 1.f);
-        const float flickDecay = std::clamp(1.0f - expf(-2.4f * simDt), 0.f, 1.f);
+        const float swingInput = std::max(0.f, turnActivity - 0.65f);
+        const float flickAttack = std::clamp(1.0f - expf(-16.5f * simDt), 0.f, 1.f);
+        const float flickDecay = std::clamp(1.0f - expf(-2.5f * simDt), 0.f, 1.f);
         if (swingInput > 0.f)
-            phys.flickEnergy += (std::clamp(swingInput * 0.36f, 0.f, 1.f) - phys.flickEnergy) * flickAttack;
+            phys.flickEnergy += (std::clamp(swingInput * 0.115f, 0.f, 1.f) - phys.flickEnergy) * flickAttack;
         else
             phys.flickEnergy += (0.f - phys.flickEnergy) * flickDecay;
         clamp(phys.flickEnergy, 0.f, 1.f);
 
+        const float leadDecay = expf(-(4.2f + 2.4f * phys.reversalEnergy) * simDt);
+        const float maxLeadYaw = 0.56f + 0.34f * phys.flickEnergy;
+        const float maxLeadPitch = 0.58f + 0.36f * phys.flickEnergy;
+        phys.aimLeadYaw = std::clamp(phys.aimLeadYaw * leadDecay + nlYawVel * simDt * 0.82f, -maxLeadYaw, maxLeadYaw);
+        phys.aimLeadPitch = std::clamp(phys.aimLeadPitch * leadDecay + nlPitchVel * simDt * 0.88f, -maxLeadPitch, maxLeadPitch);
+
+        // 2. Diferenciação ergonômica entre armas curtas (1 mão) e armas longas (2 mãos + peso)
         CWeapon* wpn = smart_cast<CWeapon*>(this);
         float zoomBlend = wpn ? wpn->GetZRotatingFactor() : (IsZoomed() ? 1.0f : 0.0f);
         clamp(zoomBlend, 0.f, 1.f);
         const bool isStrictOptic = wpn && (wpn->Is3dssEnabled() || wpn->UseScopeTexture());
 
+        const float wpnWeight = std::max(0.25f, item().Weight());
+        const bool isOneHanded = (!wpn) || wpn->IsSingleHanded();
+
+        float ergoRotGain = 1.00f;
+        float ergoMaxAngle = 1.00f;
+        float ergoArmGain = 1.00f;
+        float ergoSpeed = 1.02f;
+        float weightFactor = 0.f;
+
+        if (!isOneHanded)
+        {
+            // SMG leve (~2.2 kg) -> 0.0 | Fuzil/Escopeta (~3.6 kg) -> 0.37 | Sniper/LMG (~5.5+ kg) -> 0.87+
+            weightFactor = std::clamp((wpnWeight - 2.2f) / 3.8f, 0.f, 1.f);
+            ergoRotGain = 0.62f - 0.24f * weightFactor;
+            ergoMaxAngle = 0.52f - 0.24f * weightFactor;
+            ergoArmGain = 0.88f - 0.16f * weightFactor;
+            ergoSpeed = 0.94f - 0.16f * weightFactor;
+        }
+
         const float power = GetInertionPowerFactor();
         const float adsMult = 1.0f + (g_freeaim_wpn_ads_mult - 1.0f) * zoomBlend;
-        const float posScale = (1.0f - (isStrictOptic ? 0.88f : 0.62f) * zoomBlend) * power * g_freeaim_wpn_sway * adsMult;
-        const float rotScale = (1.0f - (isStrictOptic ? 0.85f : 0.52f) * zoomBlend) * power * g_freeaim_wpn_sway * adsMult;
+        const float posScale = (1.0f - (isStrictOptic ? 0.88f : 0.62f) * zoomBlend) * power * g_freeaim_wpn_sway * adsMult * ergoArmGain;
+        const float rotScale = (1.0f - (isStrictOptic ? 0.85f : 0.52f) * zoomBlend) * power * g_freeaim_wpn_sway * adsMult * ergoRotGain;
 
-        // 2. Deslocamento mais pesado e livre do antebraço/cotovelo
-        const float maxArmX = 0.038f * (1.0f - 0.62f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
-        const float maxArmY = 0.033f * (1.0f - 0.62f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
-        const float maxArmZ = 0.050f * (1.0f - 0.62f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
+        // 3. Ruído procedural sutil (postura + micro-tremor muscular)
+        const float tSlow = phys.noisePhase * (0.42f + 0.18f * phys.exertionEnergy);
+        const float tFast = phys.noisePhase * (2.65f + 1.35f * phys.exertionEnergy);
+
+        const float postureNoiseX = FbmNoise1D(tSlow, 11u);
+        const float postureNoiseY = FbmNoise1D(tSlow + 7.3f, 23u);
+        const float postureNoiseZ = FbmNoise1D(tSlow + 13.9f, 37u);
+
+        const float tremorNoiseX = FbmNoise1D(tFast, 53u);
+        const float tremorNoiseY = FbmNoise1D(tFast + 5.1f, 71u);
+        const float tremorNoiseRoll = FbmNoise1D(tFast * 0.85f + 11.4f, 97u);
+
+        const float adsNoiseDamp = 1.0f - (isStrictOptic ? 0.86f : 0.62f) * zoomBlend;
+        const float loadTremorMult = (1.0f + 0.65f * weightFactor + 1.15f * phys.exertionEnergy) * adsNoiseDamp;
+        const float kineticDisturb = (phys.flickEnergy * 0.55f + phys.reversalEnergy * 0.75f) * adsNoiseDamp;
+
+        // 4. Deslocamento radial do braço/ombro
+        const float armFlickMult = 1.0f + 0.35f * phys.flickEnergy;
+        const float maxArmX = 0.036f * armFlickMult * (1.0f - 0.62f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult * ergoArmGain;
+        const float maxArmY = 0.034f * armFlickMult * (1.0f - 0.62f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult * ergoArmGain;
+        const float maxArmZ = 0.048f * armFlickMult * (1.0f - 0.62f * zoomBlend) * g_freeaim_wpn_max_angle * adsMult * ergoArmGain;
 
         const float radialSpeed = turnActivity * nlGain;
-        const float arcTuckZ = -radialSpeed * 0.0025f;
+        const float arcTuckZ = -radialSpeed * 0.0024f;
 
         Fvector armTarget;
-        armTarget.x = (+nlYawVel * 0.0034f + phys.aimLeadYaw * 0.019f - phys.strafeVel * 0.010f) * posScale;
-        armTarget.y = (+nlPitchVel * 0.0028f + phys.aimLeadPitch * 0.016f) * posScale;
-        armTarget.z = arcTuckZ * posScale;
+        armTarget.x = (+nlYawVel * 0.0032f + phys.aimLeadYaw * 0.018f - phys.strafeVel * 0.009f) * posScale + postureNoiseX * 0.0022f * adsNoiseDamp;
+        armTarget.y = (+nlPitchVel * 0.0031f + phys.aimLeadPitch * 0.017f) * posScale + postureNoiseY * 0.0020f * adsNoiseDamp;
+        armTarget.z = arcTuckZ * posScale + postureNoiseZ * 0.0018f * adsNoiseDamp;
 
-        clamp(armTarget.x, -maxArmX, maxArmX);
-        clamp(armTarget.y, -maxArmY, maxArmY);
+        ClampEllipticalXY(armTarget.x, armTarget.y, maxArmX, maxArmY);
         clamp(armTarget.z, -maxArmZ, maxArmZ * 0.5f);
 
-        const float armOmegaAccel = (8.8f + 5.2f * zoomBlend) * g_freeaim_wpn_speed;
+        const float armOmegaAccel = (8.8f + 5.2f * zoomBlend) * g_freeaim_wpn_speed * ergoSpeed;
         const float armZetaAccel = (0.76f + 0.14f * zoomBlend) * g_freeaim_wpn_damping;
-        const float armOmegaOvershoot = (7.4f + 5.8f * zoomBlend) * g_freeaim_wpn_speed;
+        const float armOmegaOvershoot = (7.4f + 5.8f * zoomBlend) * g_freeaim_wpn_speed * ergoSpeed;
         const float armZetaOvershoot = (0.48f + 0.34f * zoomBlend) * g_freeaim_wpn_damping;
-        const float armOmegaReturn = (10.6f + 5.4f * zoomBlend) * g_freeaim_wpn_speed;
+        const float armOmegaReturn = (10.6f + 5.4f * zoomBlend) * g_freeaim_wpn_speed * ergoSpeed;
         const float armZetaReturn = (0.90f + 0.06f * zoomBlend) * g_freeaim_wpn_damping;
-        const float armOmegaReverse = (12.8f + 5.5f * zoomBlend) * g_freeaim_wpn_speed;
+        const float armOmegaReverse = (12.8f + 5.5f * zoomBlend) * g_freeaim_wpn_speed * ergoSpeed;
         const float armZetaReverse = (0.74f + 0.14f * zoomBlend) * g_freeaim_wpn_damping;
 
         phys.armSpring.Update(armTarget, simDt, phys.flickEnergy * 0.75f, armOmegaAccel, armZetaAccel, armOmegaOvershoot, armZetaOvershoot, armOmegaReturn, armZetaReturn,
                               armOmegaReverse, armZetaReverse);
 
-        clamp(phys.armSpring.pos.x, -maxArmX * 1.35f, maxArmX * 1.35f);
-        clamp(phys.armSpring.pos.y, -maxArmY * 1.35f, maxArmY * 1.35f);
+        ClampEllipticalXY(phys.armSpring.pos.x, phys.armSpring.pos.y, maxArmX * 1.35f, maxArmY * 1.35f);
         clamp(phys.armSpring.pos.z, -maxArmZ * 1.35f, maxArmZ * 0.7f);
 
-        // 3. Articulação do PULSO + PONTA DO CANO com overshoot pesado e retorno limpo
-        // X-Ray setHPB(h, p, b): h < 0 = direita, h > 0 = esquerda | p < 0 = cima, p > 0 = baixo
-        const float lateralSweepIntensity = std::clamp(_abs(nlYawVel) * 0.30f + _abs(phys.strafeVel) * 0.45f, 0.f, 1.35f);
-        const float strafeBarrelYaw = (+phys.strafeVel * 0.048f + phys.strafeAccel * 0.0038f) * rotScale;
+        // 5. Rotação procedural do conjunto arma + mãos em torno do pulso/empunhadura
+        const float lateralSweepIntensity = std::clamp(turnActivity * 0.22f + _abs(phys.strafeVel) * 0.45f, 0.f, 1.35f);
+        const float strafeBarrelYaw = (+phys.strafeVel * 0.050f + phys.strafeAccel * 0.0040f) * rotScale;
 
-        const float targetYaw = (-nlYawVel * 0.165f - phys.aimLeadYaw * 1.04f - yawAccel * 0.0014f) * rotScale + strafeBarrelYaw;
-        const float targetPitch = (-nlPitchVel * 0.148f - phys.aimLeadPitch * 0.96f - pitchAccel * 0.0012f) * rotScale;
+        const float flickWhipMult = 1.0f + (isOneHanded ? 0.52f : 0.30f) * phys.flickEnergy;
+        const float noiseYawPerturb = (postureNoiseX * 0.011f + tremorNoiseX * 0.0065f * loadTremorMult + tremorNoiseRoll * 0.020f * kineticDisturb);
+        const float noisePitchPerturb = (postureNoiseY * 0.012f + tremorNoiseY * 0.0070f * loadTremorMult + tremorNoiseX * 0.024f * kineticDisturb);
 
-        const float maxYaw = 0.78f * (1.0f - (isStrictOptic ? 0.88f : 0.52f) * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
-        const float maxPitch = 0.64f * (1.0f - (isStrictOptic ? 0.88f : 0.52f) * zoomBlend) * g_freeaim_wpn_max_angle * adsMult;
+        const float targetYaw = ((-nlYawVel * 0.180f - phys.aimLeadYaw * 1.12f) * flickWhipMult - yawAccel * 0.0016f) * rotScale + strafeBarrelYaw + noiseYawPerturb;
+        const float targetPitch = ((-nlPitchVel * 0.190f - phys.aimLeadPitch * 1.20f) * flickWhipMult - pitchAccel * 0.0015f) * rotScale + noisePitchPerturb;
 
-        Fvector wristBarrelTarget;
-        wristBarrelTarget.x = targetYaw;
-        wristBarrelTarget.y = targetPitch;
-        wristBarrelTarget.z = 0.0f;
-        clamp(wristBarrelTarget.x, -maxYaw, maxYaw);
-        clamp(wristBarrelTarget.y, -maxPitch, maxPitch);
+        const float flickRangeMult = 1.0f + (isOneHanded ? 0.50f : 0.26f) * phys.flickEnergy;
+        const float maxYaw = 0.80f * flickRangeMult * (1.0f - (isStrictOptic ? 0.88f : 0.52f) * zoomBlend) * g_freeaim_wpn_max_angle * adsMult * ergoMaxAngle;
+        const float maxPitch = 0.82f * flickRangeMult * (1.0f - (isStrictOptic ? 0.88f : 0.52f) * zoomBlend) * g_freeaim_wpn_max_angle * adsMult * ergoMaxAngle;
 
-        const float wbOmegaAccel = (13.6f + 6.8f * zoomBlend) * g_freeaim_wpn_speed;
+        Fvector wristTarget;
+        wristTarget.x = targetYaw;
+        wristTarget.y = targetPitch;
+        wristTarget.z = 0.0f;
+        ClampEllipticalXY(wristTarget.x, wristTarget.y, maxYaw, maxPitch);
+
+        const float wbOmegaAccel = (13.6f + 6.8f * zoomBlend) * g_freeaim_wpn_speed * ergoSpeed;
         const float wbZetaAccel = (0.72f + 0.18f * zoomBlend) * g_freeaim_wpn_damping;
-        const float wbOmegaOvershoot = (11.0f + 7.5f * zoomBlend) * g_freeaim_wpn_speed;
-        const float wbZetaOvershoot = (0.44f + 0.36f * zoomBlend) * g_freeaim_wpn_damping;
-        const float wbOmegaReturn = (15.8f + 6.8f * zoomBlend) * g_freeaim_wpn_speed;
+        const float wbOmegaOvershoot = (10.8f + 7.5f * zoomBlend) * g_freeaim_wpn_speed * ergoSpeed;
+        const float wbZetaOvershoot = (0.43f + 0.36f * zoomBlend) * g_freeaim_wpn_damping;
+        const float wbOmegaReturn = (15.8f + 6.8f * zoomBlend) * g_freeaim_wpn_speed * ergoSpeed;
         const float wbZetaReturn = (0.88f + 0.08f * zoomBlend) * g_freeaim_wpn_damping;
-        const float wbOmegaReverse = (20.5f + 7.5f * zoomBlend + 3.5f * phys.reversalEnergy) * g_freeaim_wpn_speed;
+        const float wbOmegaReverse = (20.5f + 7.5f * zoomBlend + 3.5f * phys.reversalEnergy) * g_freeaim_wpn_speed * ergoSpeed;
         const float wbZetaReverse = (0.68f + 0.18f * zoomBlend) * g_freeaim_wpn_damping;
 
-        phys.wristBarrelSpring.Update(wristBarrelTarget, simDt, phys.flickEnergy, wbOmegaAccel, wbZetaAccel, wbOmegaOvershoot, wbZetaOvershoot, wbOmegaReturn, wbZetaReturn,
-                                      wbOmegaReverse, wbZetaReverse);
+        phys.wristSpring.Update(wristTarget, simDt, phys.flickEnergy, wbOmegaAccel, wbZetaAccel, wbOmegaOvershoot, wbZetaOvershoot, wbOmegaReturn, wbZetaReturn, wbOmegaReverse,
+                                wbZetaReverse);
 
-        clamp(phys.wristBarrelSpring.pos.x, -maxYaw * 1.35f, maxYaw * 1.35f);
-        clamp(phys.wristBarrelSpring.pos.y, -maxPitch * 1.35f, maxPitch * 1.35f);
-        phys.wristBarrelSpring.pos.z = 0.0f;
+        ClampEllipticalXY(phys.wristSpring.pos.x, phys.wristSpring.pos.y, maxYaw * 1.25f, maxPitch * 1.25f);
+        phys.wristSpring.pos.z = 0.0f;
 
-        // 4. Micro-respiração sutil da mão
-        const float driftAmp = (0.0014f + 0.0016f * phys.holdEnergy) * (1.0f - 0.65f * zoomBlend);
-        const float driftX = _sin(phys.timeAccum * 1.45f) * driftAmp;
-        const float driftY = _cos(phys.timeAccum * 2.15f + 0.7f) * driftAmp * 0.85f;
-
-        // 5. 62% no pulso (com cant anatômico sutil) + 38% na ponta do cano (boca lidera o arco)
         const float opticLockScale = (isStrictOptic && IsZoomed()) ? 0.0f : (isStrictOptic ? std::max(0.0f, 1.0f - zoomBlend * 2.5f) : 1.0f);
-
-        const float wYaw = phys.wristBarrelSpring.pos.x * 0.62f * opticLockScale;
-        const float wPitch = phys.wristBarrelSpring.pos.y * 0.62f * opticLockScale;
-        const float wCant = std::clamp((wYaw * 0.16f + phys.strafeVel * 0.012f * rotScale) * (1.0f - 0.75f * zoomBlend) * opticLockScale, -0.052f, 0.052f);
-
-        const float bYaw = phys.wristBarrelSpring.pos.x * 0.38f * opticLockScale;
-        const float bPitch = phys.wristBarrelSpring.pos.y * 0.38f * opticLockScale;
+        const float wYaw = phys.wristSpring.pos.x * opticLockScale;
+        const float wPitch = phys.wristSpring.pos.y * opticLockScale;
+        const float diagRollBias = -wYaw * wPitch * 0.24f;
+        const float noiseRollPerturb = tremorNoiseRoll * 0.018f * (0.35f + kineticDisturb);
+        const float wCant =
+            std::clamp((wYaw * 0.16f + diagRollBias + phys.strafeVel * 0.012f * rotScale + noiseRollPerturb) * (1.0f - 0.72f * zoomBlend) * opticLockScale, -0.105f, 0.105f);
 
         g_bodycamBarrelWrist.wristRot.set(wYaw, wPitch, wCant);
-        g_bodycamBarrelWrist.barrelTipRot.set(bYaw, bPitch, 0.0f);
 
-        // Curvatura esférica 2D (yaw + pitch) para trajetória em arco em vez de deslocamento linear plano
         const float wAngleMag = _sqrt(wYaw * wYaw + wPitch * wPitch);
         const float wArc = 1.0f - _cos(wAngleMag);
-        g_bodycamBarrelWrist.wristArcOffset.set(-_sin(wYaw) * 0.0065f, -_sin(wPitch) * 0.0045f - (wArc * 0.0060f), -wArc * 0.0110f);
-
-        const float bAngleMag = _sqrt(bYaw * bYaw + bPitch * bPitch);
-        const float bArc = 1.0f - _cos(bAngleMag);
-        g_bodycamBarrelWrist.barrelTipOffset.set(-_sin(bYaw) * 0.0042f, -_sin(bPitch) * 0.0030f - (bArc * 0.0040f), -bArc * 0.0075f);
+        g_bodycamBarrelWrist.wristArcOffset.set(-_sin(wYaw) * 0.0072f, -_sin(wPitch) * 0.0062f - (wArc * 0.0065f), -wArc * 0.0125f);
 
         g_bodycamBarrelWrist.lateralEnergy = std::clamp(std::max(lateralSweepIntensity, phys.flickEnergy) * opticLockScale, 0.f, 1.f);
         g_bodycamBarrelWrist.zoomBlend = zoomBlend;
         g_bodycamBarrelWrist.valid = (opticLockScale > 0.001f);
 
-        // 6. Translação do antebraço
-        trans.c.mad(trans.i, phys.armSpring.pos.x + driftX);
-        trans.c.mad(trans.j, phys.armSpring.pos.y + driftY);
+        // 6. Translação do conjunto
+        trans.c.mad(trans.i, phys.armSpring.pos.x + tremorNoiseX * 0.0007f * loadTremorMult);
+        trans.c.mad(trans.j, phys.armSpring.pos.y + tremorNoiseY * 0.0007f * loadTremorMult);
         trans.c.mad(trans.k, phys.armSpring.pos.z);
 
         float pitch = angle_normalize_signed(curDir.getP()) * GetInertionFactor() * 0.45f;
@@ -1297,7 +1410,6 @@ void CHudItem::UpdateInertion(Fmatrix& trans)
     }
 
     g_bodycamBarrelWrist.valid = false;
-    g_bodycamBarrelWrist.hasItemDelta = false;
 
     // Original engine fallback when g_freeaim_enabled == 0
     Fmatrix xform = trans;

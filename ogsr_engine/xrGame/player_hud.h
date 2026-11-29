@@ -447,6 +447,7 @@ private:
     static void Thumb01Callback(CBoneInstance* B);
     static void Thumb02Callback(CBoneInstance* B);
 
+
     shared_str m_sect_name;
     Fmatrix m_attach_offset, m_attach_offset_2;
     Fmatrix m_transform, m_transform_2;
