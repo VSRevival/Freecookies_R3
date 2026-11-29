@@ -299,9 +299,9 @@ void attachable_hud_item::update(bool bForce)
 
     m_parent->calc_transform(m_attach_place_idx, m_attach_offset, m_item_transform, m_item_attach_bone.c_str());
 
-    // Avanço proporcional da ponta do cano alinhado ao horizonte da câmera (sem inclinar na diagonal em canted sight)
+    // Avanço proporcional da ponta do cano alinhado ao horizonte da câmera
     // Registrando a matriz base para manter a mão frontal 100% travada no guarda-mão
-    if (g_freeaim_enabled && m_attach_place_idx == 0 && g_bodycamBarrelWrist.valid)
+    if (g_freeaim_enabled && m_attach_place_idx == 0 && g_bodycamBarrelWrist.valid && m_parent->script_anim_part == static_cast<u8>(-1))
     {
         g_bodycamBarrelWrist.itemBaseXForm = m_item_transform;
 
@@ -1147,20 +1147,42 @@ void player_hud::update(const Fmatrix& cam_trans)
             const float dt = std::clamp(Device.fTimeDelta, 0.f, 0.05f);
             if (dt > 0.f)
             {
-                const float omega = 13.5f + 4.5f * zoomBlend;
-                const float k = omega * omega;
+                const float baseOmega = 9.4f + 6.6f * zoomBlend;
+                const float lateralEnergy = (g_freeaim_enabled && g_bodycamBarrelWrist.valid) ? std::clamp(g_bodycamBarrelWrist.lateralEnergy, 0.f, 1.f) : 0.f;
+                const float swingActivity = std::clamp(_abs(pActor->m_fAimSwingActivity) * 1.4f, 0.f, 1.f);
+                const float swingRelease = std::max(lateralEnergy, swingActivity);
 
                 auto updateFreeAimAxis = [&](float target, float& pos, float& vel) {
                     const float err = target - pos;
-                    const float isBraking = (err * vel < 0.f) || (_abs(target) < 0.001f && _abs(vel) > 0.002f);
-                    const float zeta = isBraking ? (0.56f + 0.20f * zoomBlend) : (0.86f + 0.08f * zoomBlend);
+                    const float absTgt = _abs(target);
+                    const float absPos = _abs(pos);
+
+                    const bool pastTarget = (absPos > absTgt + 0.0005f) && (((pos - target) * vel) > 0.f);
+                    const bool isSettling = (absTgt < absPos * 0.92f) || pastTarget;
+                    const bool isOvershooting = isSettling && (((pos - target) * vel) > 0.f);
+
+                    float omega = baseOmega;
+                    float zeta = 0.74f + 0.16f * zoomBlend;
+
+                    if (isOvershooting)
+                    {
+                        omega = 8.2f + 7.2f * zoomBlend;
+                        zeta = (0.50f - 0.14f * swingRelease) + 0.30f * zoomBlend;
+                    }
+                    else if (isSettling)
+                    {
+                        omega = 10.6f + 6.2f * zoomBlend;
+                        zeta = 0.88f + 0.08f * zoomBlend;
+                    }
+
+                    const float k = omega * omega;
                     const float c = 2.0f * zeta * omega;
 
                     const float accel = err * k - vel * c;
                     vel += accel * dt;
                     pos += vel * dt;
 
-                    if (_abs(target) < 0.0001f && _abs(pos) < 0.0001f && _abs(vel) < 0.001f)
+                    if (absTgt < 0.0001f && _abs(pos) < 0.0001f && _abs(vel) < 0.001f)
                     {
                         pos = 0.f;
                         vel = 0.f;
@@ -1369,9 +1391,10 @@ void player_hud::update(const Fmatrix& cam_trans)
         m_model_2->dcast_PKinematics()->CalculateBones(TRUE);
     }
 
-    // Articulação do pulso girando JUNTO com o cano no referencial da câmera (sem inclinar na diagonal em canted sight)
-    const bool hasWristCurve = g_freeaim_enabled && g_bodycamBarrelWrist.valid;
-    if (pActor && (hasWristCurve || _abs(pActor->m_fAimRollOffset) > 0.0001f || (_abs(pActor->m_fAimSwingActivity) > 0.001f && !fis_zero(g_freeaim_inertia))))
+    // Articulação do pulso girando JUNTO com o cano no referencial da câmera (com cant anatômico sutil do pulso)
+    const bool allowBodycamWrist = (script_anim_part == static_cast<u8>(-1));
+    const bool hasWristCurve = g_freeaim_enabled && allowBodycamWrist && g_bodycamBarrelWrist.valid;
+    if (pActor && (hasWristCurve || (allowBodycamWrist && _abs(pActor->m_fAimSwingActivity) > 0.001f && !fis_zero(g_freeaim_inertia))))
     {
         CWeapon* wpn = m_attached_items[0] ? smart_cast<CWeapon*>(m_attached_items[0]->m_parent_hud_item) : nullptr;
         const bool isStrictOptic = wpn && (wpn->Is3dssEnabled() || wpn->UseScopeTexture());
@@ -1406,7 +1429,7 @@ void player_hud::update(const Fmatrix& cam_trans)
         {
             wristNetAngle.x = g_bodycamBarrelWrist.wristRot.x;
             wristNetAngle.y = g_bodycamBarrelWrist.wristRot.y;
-            wristNetAngle.z = 0.0f;
+            wristNetAngle.z = g_bodycamBarrelWrist.wristRot.z;
             wristShift.add(g_bodycamBarrelWrist.wristArcOffset);
         }
 

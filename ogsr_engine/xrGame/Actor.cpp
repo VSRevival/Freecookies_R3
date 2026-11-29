@@ -1913,12 +1913,17 @@ void CActor::ShowDetector()
 }
 void CActor::UpdateBodycamBobbing(float dt)
 {
+    static float s_smoothStepFreq = 5.6f;
+    static float s_prevMoveWeight = 0.f;
+
     if (!g_freeaim_enabled || cam_active != eacFirstEye || m_holder)
     {
         m_vBodycamBobPos.set(0.f, 0.f, 0.f);
         m_vBodycamBobRot.set(0.f, 0.f, 0.f);
         m_fBodycamMoveWeight = 0.f;
         m_fBodycamStrafeRoll = 0.f;
+        s_smoothStepFreq = 5.6f;
+        s_prevMoveWeight = 0.f;
         return;
     }
 
@@ -1942,38 +1947,43 @@ void CActor::UpdateBodycamBobbing(float dt)
     const bool isLimping = conditions().IsLimping();
 
     const float targetMoveWeight = isMoving ? 1.0f : 0.0f;
-    const float weightRate = isMoving ? 10.0f : 7.5f;
+    const float weightRate = isMoving ? 9.5f : 8.0f;
     m_fBodycamMoveWeight += (targetMoveWeight - m_fBodycamMoveWeight) * std::clamp(1.f - expf(-weightRate * safeDt), 0.f, 1.f);
     if (m_fBodycamMoveWeight < 0.0005f && !isMoving)
         m_fBodycamMoveWeight = 0.f;
 
-    // Frequência de passada (1 ciclo completo = passo esquerdo + passo direito)
-    float stepFreq = 5.6f; // rad/s (~1.8 passos/seg)
+    const float moveWeightDeriv = std::clamp((m_fBodycamMoveWeight - s_prevMoveWeight) / safeDt, -6.0f, 6.0f);
+    s_prevMoveWeight = m_fBodycamMoveWeight;
+
+    // Frequência de passada suavizada entre estados de locomoção
+    float targetStepFreq = 5.6f; // rad/s (~1.8 passos/seg)
     float ampScale = 1.0f;
     if (isSprinting)
     {
-        stepFreq = 8.4f;
+        targetStepFreq = 8.4f;
         ampScale = 1.55f;
     }
     else if (isLimping)
     {
-        stepFreq = 4.4f;
+        targetStepFreq = 4.4f;
         ampScale = 1.35f;
     }
     else if (isCrouched)
     {
-        stepFreq = 4.1f;
+        targetStepFreq = 4.1f;
         ampScale = 0.68f;
     }
     else if (isSlowWalk)
     {
-        stepFreq = 4.3f;
+        targetStepFreq = 4.3f;
         ampScale = 0.72f;
     }
 
+    s_smoothStepFreq += (targetStepFreq - s_smoothStepFreq) * std::clamp(1.f - expf(-9.0f * safeDt), 0.f, 1.f);
+
     if (m_fBodycamMoveWeight > 0.001f)
     {
-        m_fBodycamStepPhase += stepFreq * safeDt;
+        m_fBodycamStepPhase += s_smoothStepFreq * safeDt;
         if (m_fBodycamStepPhase > PI_MUL_2)
             m_fBodycamStepPhase -= PI_MUL_2;
     }
@@ -1983,7 +1993,7 @@ void CActor::UpdateBodycamBobbing(float dt)
         m_fBodycamStepPhase *= expf(-8.0f * safeDt);
     }
 
-    // Roll dedicado ao strafe (lente presa no colete inclina lateralmente ao deslocar)
+    // Roll dedicado ao strafe com resposta mais firme em reversões de direção
     float targetStrafeRoll = 0.f;
     const bool strafing = onGround && ((mstate_real & (mcLStrafe | mcRStrafe)) != 0);
     if (mstate_real & mcLStrafe)
@@ -1992,17 +2002,20 @@ void CActor::UpdateBodycamBobbing(float dt)
         targetStrafeRoll -= deg2rad(1.85f);
 
     targetStrafeRoll *= (isCrouched ? 0.65f : 1.0f) * zoomCamScale;
-    m_fBodycamStrafeRoll += (targetStrafeRoll - m_fBodycamStrafeRoll) * std::clamp(1.f - expf(-10.5f * safeDt), 0.f, 1.f);
+    const bool isStrafeReversing = (targetStrafeRoll * m_fBodycamStrafeRoll) < 0.f;
+    const float strafeRate = isStrafeReversing ? 13.5f : 10.0f;
+    m_fBodycamStrafeRoll += (targetStrafeRoll - m_fBodycamStrafeRoll) * std::clamp(1.f - expf(-strafeRate * safeDt), 0.f, 1.f);
     if (_abs(m_fBodycamStrafeRoll) < 0.00005f && fis_zero(targetStrafeRoll))
         m_fBodycamStrafeRoll = 0.f;
 
-    // Forma de onda de passo com impacto seco na pisada (micro-tranco vertical) + rebote
+    // Forma de onda de passo com impacto seco na pisada + inclinação sutil de aceleração/frenagem
     const float w = m_fBodycamMoveWeight * ampScale * zoomCamScale;
     const float strideSin = sinf(m_fBodycamStepPhase);
     const float heelStrike = 1.0f - powf(_abs(strideSin), 0.65f); // pico agudo a cada passo
     const float verticalJolt = (0.42f - heelStrike) * 0.022f * w; // queda seca na pisada, elevação no impulso
     const float lateralSway = strideSin * 0.0085f * w;
-    const float forwardPulse = (heelStrike - 0.45f) * 0.006f * w;
+    const float surgeImpulse = moveWeightDeriv * 0.0008f * zoomCamScale;
+    const float forwardPulse = (heelStrike - 0.45f) * 0.006f * w + surgeImpulse;
 
     // Micro-respiração sutil quando parado para a câmera nunca parecer um tripé estático
     const float idleWeight = (1.0f - m_fBodycamMoveWeight) * zoomCamScale;
@@ -2013,11 +2026,13 @@ void CActor::UpdateBodycamBobbing(float dt)
     const float strafeStepBoost = strafing ? 1.35f : 1.0f;
     const float stepRoll = -strideSin * deg2rad(1.20f) * w * strafeStepBoost;
     const float stepYaw = strideSin * deg2rad(0.45f) * w;
-    const float stepPitch = (heelStrike - 0.45f) * deg2rad(0.80f) * w;
+    const float accelPitch = -moveWeightDeriv * deg2rad(0.14f) * zoomCamScale;
+    const float stepPitch = (heelStrike - 0.45f) * deg2rad(0.80f) * w + accelPitch;
 
     m_vBodycamBobPos.set(lateralSway, verticalJolt + breathY, forwardPulse);
     m_vBodycamBobRot.set(stepYaw, stepPitch + breathPitch, stepRoll + m_fBodycamStrafeRoll);
 }
+
 void CActor::UpdateFreeAimDeadzone(float dt)
 {
     extern float g_freeaim_cam_smooth;
@@ -2136,54 +2151,62 @@ void CActor::UpdateFreeAimDeadzone(float dt)
     m_fAimLatchedCenterSpeed = 0.f;
 
     // Alinhamento exponencial proporcional à distância angular (sem arrasto lento)
-    if (safeDt > 0.f)
+    if (safeDt > 0.f && maxAngles.x > 0.0001f && maxAngles.y > 0.0001f)
     {
         const float prevYaw = m_fAimYawOffset;
         const float prevPitch = m_fAimPitchOffset;
 
+        const float nx = m_fAimYawOffset / maxAngles.x;
+        const float ny = m_fAimPitchOffset / maxAngles.y;
+        const float radial = _sqrt(nx * nx + ny * ny);
+
         if (g_freeaim_ads_align_cam != 0)
         {
-            const float nx = m_fAimYawOffset / maxAngles.x;
-            const float ny = m_fAimPitchOffset / maxAngles.y;
-            const float radial = _sqrt(nx * nx + ny * ny);
+            const float clampAlpha = std::clamp(1.f - expf(-22.0f * safeDt), 0.f, 1.f);
 
-            if (g_freeaim_ads_align_cam != 0)
+            if (radial > 1.0f)
             {
-                const float clampAlpha = std::clamp(1.f - expf(-22.0f * safeDt), 0.f, 1.f);
-
-                if (radial > 1.0f)
-                {
-                    const float targetYaw = (nx / radial) * maxAngles.x;
-                    const float targetPitch = (ny / radial) * maxAngles.y;
-                    m_fAimYawOffset += (targetYaw - m_fAimYawOffset) * clampAlpha;
-                    m_fAimPitchOffset += (targetPitch - m_fAimPitchOffset) * clampAlpha;
-                }
-
-                if (wpn && wpn->IsZoomed())
-                {
-                    const float alignRate = (g_freeaim_ads_center > 0.f) ? g_freeaim_ads_center : 4.5f;
-                    const float alignAlpha = std::clamp(1.f - expf(-alignRate * safeDt), 0.f, 1.f);
-                    m_fAimYawOffset += (0.f - m_fAimYawOffset) * alignAlpha;
-                    m_fAimPitchOffset += (0.f - m_fAimPitchOffset) * alignAlpha;
-                }
-
-                if (firstEye)
-                {
-                    const float camDeltaYaw = prevYaw - m_fAimYawOffset;
-                    const float camDeltaPitch = prevPitch - m_fAimPitchOffset;
-                    if (!fis_zero(camDeltaYaw))
-                        firstEye->Move((camDeltaYaw < 0.f) ? kLEFT : kRIGHT, _abs(camDeltaYaw));
-                    if (!fis_zero(camDeltaPitch))
-                        firstEye->Move((camDeltaPitch > 0.f) ? kUP : kDOWN, _abs(camDeltaPitch));
-                }
+                const float targetYaw = (nx / radial) * maxAngles.x;
+                const float targetPitch = (ny / radial) * maxAngles.y;
+                m_fAimYawOffset += (targetYaw - m_fAimYawOffset) * clampAlpha;
+                m_fAimPitchOffset += (targetPitch - m_fAimPitchOffset) * clampAlpha;
             }
-            else if (radial > 1.0f)
+
+            if (wpn && wpn->IsZoomed())
+            {
+                const float alignRate = (g_freeaim_ads_center > 0.f) ? g_freeaim_ads_center : 4.5f;
+                const float alignAlpha = std::clamp(1.f - expf(-alignRate * safeDt), 0.f, 1.f);
+                m_fAimYawOffset += (0.f - m_fAimYawOffset) * alignAlpha;
+                m_fAimPitchOffset += (0.f - m_fAimPitchOffset) * alignAlpha;
+            }
+
+            if (firstEye)
+            {
+                const float camDeltaYaw = prevYaw - m_fAimYawOffset;
+                const float camDeltaPitch = prevPitch - m_fAimPitchOffset;
+                if (!fis_zero(camDeltaYaw))
+                    firstEye->Move((camDeltaYaw < 0.f) ? kLEFT : kRIGHT, _abs(camDeltaYaw));
+                if (!fis_zero(camDeltaPitch))
+                    firstEye->Move((camDeltaPitch > 0.f) ? kUP : kDOWN, _abs(camDeltaPitch));
+            }
+        }
+        else
+        {
+            if (radial > 1.0f)
             {
                 const float boundAlpha = std::clamp(1.f - expf(-16.0f * safeDt), 0.f, 1.f);
                 const float targetYaw = (nx / radial) * maxAngles.x;
                 const float targetPitch = (ny / radial) * maxAngles.y;
                 m_fAimYawOffset += (targetYaw - m_fAimYawOffset) * boundAlpha;
                 m_fAimPitchOffset += (targetPitch - m_fAimPitchOffset) * boundAlpha;
+            }
+
+            if (wpn && wpn->IsZoomed())
+            {
+                const float alignRate = (g_freeaim_ads_center > 0.f) ? g_freeaim_ads_center : 4.5f;
+                const float alignAlpha = std::clamp(1.f - expf(-alignRate * safeDt), 0.f, 1.f);
+                m_fAimYawOffset += (0.f - m_fAimYawOffset) * alignAlpha;
+                m_fAimPitchOffset += (0.f - m_fAimPitchOffset) * alignAlpha;
             }
         }
 
